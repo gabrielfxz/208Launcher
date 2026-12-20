@@ -15,10 +15,19 @@ então: **mantenha este arquivo e o README atualizados** quando algo mudar
 
 ## Estado atual (2026-12-20)
 
-- **v1.0.2** compilada e assinada (chave debug), **ainda não testada na
-  central real**. Validar: visual/escala na tela dela, botões do dock
-  (principalmente Zlink/CarPlay e Rádio, que variam de pacote), pareamento
-  e leitura do ELM327.
+- **v1.1.0** compilada e assinada (chave debug), **ainda não testada na
+  central real**. Novidades v1.1.0 (plano em `docs/plano-melhorias-v1.1.md`):
+  ripple nos botões/cards, Play/Pause dinâmico com barra de progresso,
+  zero emojis na barra superior (`ic_fuel`, `ic_sun`, `ic_moon`), versão
+  dinâmica em Sobre, remoção de código/assets mortos, reconexão OBD2 com
+  retry 15s, módulos `TripStore` e `ObdTransport` (Bluetooth SPP, BLE
+  GATT e Wi-Fi TCP), fallback de velocidade via GPS, alertas visuais EC5
+  (motor >102 °C, bateria <11,8/>14,9 V, tanque <15%, MIL), autonomia
+  estimada (55 L), contador "Desde o abastecimento", histórico de
+  viagens, fixar apps favoritos no dock (toque longo) e Modo Rodovia
+  (toque no relógio ou toque longo no velocímetro). Validar na central:
+  visual/escala na tela dela, botões do dock (Zlink/CarPlay e Rádio),
+  pareamento e leitura do ELM327.
 - Home cockpit (redesign do Gabriel, design system em
   `docs/208_launcher_design_system.md` + protótipo em
   `docs/prototipo-interativo.html`): tema Claro padrão/Escuro, barra
@@ -103,10 +112,11 @@ então: **mantenha este arquivo e o README atualizados** quando algo mudar
   Manter assim enquanto der: roda leve na central e compila em qualquer lugar.
 - `minSdk 26`, `targetSdk 34`, landscape forçado, fullscreen imersivo.
   Package: `br.gabriel.p208launcher`.
-- **OBD2**: ELM327 Bluetooth clássico (SPP, UUID 1101), init
-  `ATZ/ATE0/ATL0/ATS0/ATH0/ATAT1/ATSP0`, PIDs suportados via 0100/0120/0140,
-  RPM e velocidade toda volta, resto em rodízio (clone lento não trava).
-  BLE e Wi-Fi **não** suportados ainda.
+- **OBD2**: ELM327 via `ObdTransport` — Bluetooth clássico (SPP, UUID
+  1101), BLE GATT (`FFF0`/`FFE0`/`18F0`) e Wi-Fi TCP (`192.168.0.10:35000`),
+  init `ATZ/ATE0/ATL0/ATS0/ATH0/ATAT1/ATSP0`, PIDs suportados via
+  0100/0120/0140, RPM e velocidade toda volta, resto em rodízio, retry
+  automático em 15s se cair.
 - **Consumo é estimativa**: EC5 é speed-density (MAP, sem MAF). Fluxo de ar
   por MAP+RPM+1,598 L+VE 0,82; AFR etanol hidratado ~9,0 (789 g/L),
   gasolina C ~12,8 (745 g/L). Se houver MAF (0110), usa MAF. Fator de

@@ -25,6 +25,9 @@ public class MediaListenerService extends NotificationListenerService {
     public static volatile String appName = null;
     public static volatile String packageName = null;
     public static volatile boolean playing = false;
+    public static volatile long durationMs = 0;
+    public static volatile long positionMs = 0;
+    public static volatile long positionUpdatedMs = 0;
     public static volatile Bitmap art = null;
     public static volatile boolean listenerConnected = false;
 
@@ -88,13 +91,16 @@ public class MediaListenerService extends NotificationListenerService {
         activeController = chosen;
         if (chosen == null) {
             title = null; artist = null; appName = null; packageName = null;
-            playing = false; art = null;
+            playing = false; art = null; durationMs = 0; positionMs = 0; positionUpdatedMs = 0;
             return;
         }
         try { chosen.registerCallback(controllerCallback); } catch (Exception ignored) { }
         MediaMetadata meta = chosen.getMetadata();
         PlaybackState state = chosen.getPlaybackState();
         playing = state != null && state.getState() == PlaybackState.STATE_PLAYING;
+        positionMs = state != null ? Math.max(0, state.getPosition()) : 0;
+        positionUpdatedMs = android.os.SystemClock.elapsedRealtime();
+        durationMs = meta != null ? Math.max(0, meta.getLong(MediaMetadata.METADATA_KEY_DURATION)) : 0;
         packageName = chosen.getPackageName();
         try {
             appName = getPackageManager().getApplicationLabel(
@@ -121,6 +127,17 @@ public class MediaListenerService extends NotificationListenerService {
             if (v != null && v.trim().length() > 0) return v.trim();
         }
         return null;
+    }
+
+    /** Fração 0..1 do progresso da faixa atual, ou -1 se duração desconhecida. */
+    public static float progress() {
+        long dur = durationMs;
+        if (dur <= 0) return -1f;
+        long pos = positionMs;
+        if (playing && positionUpdatedMs > 0) {
+            pos += Math.max(0, android.os.SystemClock.elapsedRealtime() - positionUpdatedMs);
+        }
+        return Math.max(0f, Math.min(1f, pos / (float) dur));
     }
 
     /** Controles de transporte direto na sessão ativa; false se não houver. */

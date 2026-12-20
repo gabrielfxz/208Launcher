@@ -14,25 +14,26 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorMatrix;
-import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.LinearGradient;
 import android.graphics.Path;
-import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.location.Location;
+import android.location.LocationListener;
 import android.location.LocationManager;
 import android.media.AudioManager;
 import android.media.ExifInterface;
@@ -117,6 +118,7 @@ public class MainActivity extends Activity {
 
     private final Telemetry tel = new Telemetry();
     private final Trip realTrip = new Trip();
+    private final Trip refuelTrip = new Trip();
     private final Trip demoTrip = new Trip();
     private final List<Double> graph = Collections.synchronizedList(new ArrayList<Double>());
 
@@ -127,7 +129,8 @@ public class MainActivity extends Activity {
     private FrameLayout root;
     private View homeView, obdView, drawerView, settingsView;
     private TextView brandTv, engineTitleTv, brightnessBtnTv, weatherTv;
-    private TextView homeAvgTv, homeInstantTv, homeTripTv, homeCostTv, homeIndicatorsTv;
+    private ImageView brightnessIconIv, homeFuelIconIv, playBtnIv;
+    private TextView homeAvgTv, homeInstantTv, homeTripTv, homeCostTv, homeIndicatorsTv, homeFuelTopTv;
     private TextView homeObdTagTv, homeLoadTv, homeLoadRpmTv, homeEthanolTv, homeGasolineTv, homeCalibTv;
     private final TextView[] statusLabelTvs = new TextView[4];
     private final TextView[] statusValueTvs = new TextView[4];
@@ -136,9 +139,9 @@ public class MainActivity extends Activity {
     private TachView tachView;
     private ImageView musicIconIv;
     private TextView musicTitleTv, musicArtistTv;
+    private BarView musicProgressBar;
     private String musicShownKey = "";
     private MiniChartView miniChart;
-    private LoadPodView loadPod;
     private int screenW = 1280, screenH = 720;
     private Typeface fontDisplay, fontDisplayBold, fontBody, fontBodyBold, fontMono;
     private volatile boolean weatherFetching = false;
@@ -146,22 +149,28 @@ public class MainActivity extends Activity {
     private TextView clockTv, dateTv;
     private TextView obdStatusTv, obdInstantTv, obdInstantUnitTv, obdTripAvgTv;
     private TextView obdStripTv, fuelBtnTv, calibTv;
-    private final TextView[] obdTripValueTvs = new TextView[5];
+    private final TextView[] obdTripValueTvs = new TextView[7];
     private final TextView[] obdEngineValueTvs = new TextView[11];
     private GraphView graphView;
     private GridView drawerGrid;
+    private FrameLayout highwayOverlay;
+    private TextView highwaySpeedTv, highwayUnitTv, highwayClockTv;
 
     // OBD
     private volatile boolean obdRunning = false;
     private volatile boolean wantDtc = false, wantClearDtc = false;
     private Thread obdThread;
-    private BluetoothSocket obdSocket;
+    private ObdTransport obdTransport;
+    private Runnable obdReconnectRunnable;
+    private volatile double gpsSpeedKmh = Double.NaN;
+    private volatile long gpsSpeedMs = 0;
+    private LocationManager gpsManager;
+    private LocationListener gpsListener;
     private final Set<Integer> supportedPids = new HashSet<Integer>();
     private boolean mafUnsupported = false;
     private long lastIntegrateMs = 0;
     private double demoPhase = 0;
 
-    private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private static final int REQ_BT = 42;
     private static final int REQ_PHOTO = 1001;
     private static final int REQ_LOCATION = 43;
@@ -195,18 +204,31 @@ public class MainActivity extends Activity {
         root.addView(obdView);
         root.addView(drawerView);
         root.addView(settingsView);
+        highwayOverlay = buildHighwayOverlay();
+        highwayOverlay.setVisibility(View.GONE);
+        root.addView(highwayOverlay);
         setContentView(root);
         immersive();
         applyBrightness();
 
         ui.post(tickRunnable);
+        startGpsSpeed();
         // Reconecta sozinho no último adaptador que funcionou.
-        String mac = prefs.getString("obd_mac", null);
-        if (mac != null && prefs.getBoolean("obd_auto", true)) {
+        final String addr = prefs.getString("obd_mac", null);
+        final String mode = prefs.getString("obd_mode", "spp");
+        if (addr != null && prefs.getBoolean("obd_auto", true)) {
             ui.postDelayed(new Runnable() {
-                @Override public void run() { connectObd(mac, prefs.getString("obd_name", "OBD2")); }
+                @Override public void run() { connectObd(mode, addr, prefs.getString("obd_name", "OBD2")); }
             }, 1500);
         }
+    }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        cancelObdReconnect();
+        stopGpsSpeed();
+        disconnectObd("OBD2 desconectado");
+        ui.removeCallbacksAndMessages(null);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -226,6 +248,11 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (highwayOverlay != null && highwayOverlay.getVisibility() == View.VISIBLE) {
+            highwayOverlay.setVisibility(View.GONE);
+            applyBrightness();
+            return;
+        }
         if (obdView.getVisibility() == View.VISIBLE || drawerView.getVisibility() == View.VISIBLE
                 || settingsView.getVisibility() == View.VISIBLE) {
             showHome();
@@ -342,6 +369,13 @@ public class MainActivity extends Activity {
         return d;
     }
 
+    private Drawable rippleBg(int fill, int stroke, float radius) {
+        GradientDrawable content = cardBg(fill, stroke, radius);
+        ColorStateList rippleColor = ColorStateList.valueOf(
+                withAlpha(primaryColor(), lightTheme() ? 46 : 76));
+        return new RippleDrawable(rippleColor, content, null);
+    }
+
     private LinearLayout col() {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
@@ -428,6 +462,10 @@ public class MainActivity extends Activity {
 
         // Barra superior
         clockTv = tvDisplay("--:--", 31, onSurfaceColor(), true);
+        clockTv.setClickable(true);
+        clockTv.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showHighwayMode(); }
+        });
         place(frame, clockTv, 24, 13, 130, 42);
         weatherTv = tv("", 17, primaryColor(), true);
         weatherTv.setGravity(Gravity.CENTER_VERTICAL);
@@ -444,21 +482,35 @@ public class MainActivity extends Activity {
         brandTv.setLetterSpacing(0.14f);
         place(frame, brandTv, 440, 15, 400, 38);
 
-        homeIndicatorsTv = tv("", 16, mutedColor(), true);
-        homeIndicatorsTv.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
-        place(frame, homeIndicatorsTv, 852, 16, 262, 36);
+        LinearLayout topInd = row();
+        topInd.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
+        homeIndicatorsTv = tv("", 15, mutedColor(), true);
+        topInd.addView(homeIndicatorsTv);
+        homeFuelIconIv = iconView(R.drawable.ic_fuel, primaryColor(), 16);
+        homeFuelIconIv.setPadding(px(12), 0, px(4), 0);
+        homeFuelIconIv.setVisibility(View.GONE);
+        topInd.addView(homeFuelIconIv);
+        homeFuelTopTv = tv("", 15, mutedColor(), true);
+        homeFuelTopTv.setVisibility(View.GONE);
+        topInd.addView(homeFuelTopTv);
+        place(frame, topInd, 852, 16, 262, 36);
 
-        brightnessBtnTv = tv(lightTheme() ? "☀  Claro" : "☾  Escuro", 17, onSurfaceColor(), true);
-        brightnessBtnTv.setGravity(Gravity.CENTER);
-        brightnessBtnTv.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 999));
-        brightnessBtnTv.setClickable(true);
-        brightnessBtnTv.setOnClickListener(new View.OnClickListener() {
+        LinearLayout brightnessPill = row();
+        brightnessPill.setGravity(Gravity.CENTER);
+        brightnessPill.setBackground(rippleBg(surfaceColor(), outlineVariantColor(), 999));
+        brightnessIconIv = iconView(lightTheme() ? R.drawable.ic_sun : R.drawable.ic_moon, primaryColor(), 18);
+        brightnessPill.addView(brightnessIconIv);
+        brightnessBtnTv = tv(lightTheme() ? "Claro" : "Escuro", 16, onSurfaceColor(), true);
+        brightnessBtnTv.setPadding(px(7), 0, 0, 0);
+        brightnessPill.addView(brightnessBtnTv);
+        brightnessPill.setClickable(true);
+        brightnessPill.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleTheme(); }
         });
-        brightnessBtnTv.setOnLongClickListener(new View.OnLongClickListener() {
+        brightnessPill.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) { showSettings(); return true; }
         });
-        place(frame, brightnessBtnTv, 1128, 10, 128, 46);
+        place(frame, brightnessPill, 1128, 10, 128, 46);
 
         View divider = new View(this);
         divider.setBackgroundColor(outlineVariantColor());
@@ -574,6 +626,9 @@ public class MainActivity extends Activity {
         tachView.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showObd(); }
         });
+        tachView.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { showHighwayMode(); return true; }
+        });
         place(frame, tachView, 350, 60, 580, 380);
 
 
@@ -623,7 +678,9 @@ public class MainActivity extends Activity {
         controls.addView(spacer(14, 1));
         controls.addView(playerBtn(R.drawable.ic_prev, KeyEvent.KEYCODE_MEDIA_PREVIOUS));
         controls.addView(spacer(8, 1));
-        controls.addView(playerBtn(R.drawable.ic_play, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+        View playBtn = playerBtn(R.drawable.ic_play, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+        playBtnIv = (ImageView) ((LinearLayout) playBtn).getChildAt(0);
+        controls.addView(playBtn);
         controls.addView(spacer(8, 1));
         controls.addView(playerBtn(R.drawable.ic_next, KeyEvent.KEYCODE_MEDIA_NEXT));
         controls.addView(spacer(14, 1));
@@ -729,7 +786,7 @@ public class MainActivity extends Activity {
         LinearLayout card = row();
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setPadding(px(14), px(8), px(12), px(8));
-        card.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 16));
+        card.setBackground(rippleBg(surfaceColor(), outlineVariantColor(), 16));
         card.setElevation(px(2));
         card.addView(iconView(iconRes, primaryColor(), 26));
         card.addView(spacer(10, 1));
@@ -752,7 +809,7 @@ public class MainActivity extends Activity {
         LinearLayout pill = row();
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setPadding(px(12), px(4), px(12), px(4));
-        pill.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 14));
+        pill.setBackground(rippleBg(surfaceColor(), outlineVariantColor(), 14));
 
         musicIconIv = new ImageView(this);
         musicIconIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -768,11 +825,21 @@ public class MainActivity extends Activity {
         musicArtistTv.setSingleLine(true);
         musicArtistTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(musicArtistTv);
+        musicProgressBar = new BarView(this);
+        musicProgressBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(2, px(3)));
+        barLp.topMargin = px(3);
+        texts.addView(musicProgressBar, barLp);
         texts.setClickable(true);
         texts.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openNowPlayingApp(); }
         });
         pill.addView(texts, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        pill.setClickable(true);
+        pill.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openNowPlayingApp(); }
+        });
         refreshNowPlaying();
         return pill;
     }
@@ -780,7 +847,7 @@ public class MainActivity extends Activity {
     private View appPill(final String label, final String[] packages, final String searchTerm) {
         LinearLayout pill = row();
         pill.setGravity(Gravity.CENTER);
-        pill.setBackground(cardBg(withAlpha(secondaryColor(), lightTheme() ? 26 : 44),
+        pill.setBackground(rippleBg(withAlpha(secondaryColor(), lightTheme() ? 26 : 44),
                 withAlpha(secondaryColor(), 90), 14));
         Drawable icon = resolveAppIcon(packages, searchTerm);
         if (icon == null) icon = getPackageManager().getDefaultActivityIcon();
@@ -797,6 +864,14 @@ public class MainActivity extends Activity {
         pill.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { launchPackageOrSearch(packages, searchTerm); }
         });
+        if (packages != null && packages.length == 1 && !"radio".equals(searchTerm)) {
+            pill.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override public boolean onLongClick(View v) {
+                    togglePinApp(packages[0], label);
+                    return true;
+                }
+            });
+        }
         return pill;
     }
 
@@ -814,7 +889,7 @@ public class MainActivity extends Activity {
         LinearLayout btn = row();
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(px(12), 0, px(12), 0);
-        btn.setBackground(cardBg(withAlpha(secondaryColor(), lightTheme() ? 26 : 44),
+        btn.setBackground(rippleBg(withAlpha(secondaryColor(), lightTheme() ? 26 : 44),
                 withAlpha(secondaryColor(), 90), 14));
         btn.addView(iconView(iconRes, primaryColor(), 22));
         TextView lt = tv(uppercase ? label.toUpperCase(Locale.ROOT) : label, 14, onSurfaceColor(), true);
@@ -829,7 +904,7 @@ public class MainActivity extends Activity {
     private View squareBtn(int iconRes, View.OnClickListener listener) {
         LinearLayout btn = row();
         btn.setGravity(Gravity.CENTER);
-        btn.setBackground(cardBg(withAlpha(secondaryColor(), lightTheme() ? 26 : 44),
+        btn.setBackground(rippleBg(withAlpha(secondaryColor(), lightTheme() ? 26 : 44),
                 withAlpha(secondaryColor(), 90), 14));
         btn.addView(iconView(iconRes, primaryColor(), 24));
         btn.setClickable(true);
@@ -904,6 +979,21 @@ public class MainActivity extends Activity {
     }
 
     private void refreshNowPlaying() {
+        if (playBtnIv != null) {
+            playBtnIv.setImageResource(MediaListenerService.playing
+                    ? R.drawable.ic_pause : R.drawable.ic_play);
+            playBtnIv.setColorFilter(primaryColor());
+        }
+        if (musicProgressBar != null) {
+            float prog = MediaListenerService.progress();
+            if (prog >= 0f && MediaListenerService.title != null) {
+                musicProgressBar.setVisibility(View.VISIBLE);
+                musicProgressBar.fraction = prog;
+                musicProgressBar.invalidate();
+            } else {
+                musicProgressBar.setVisibility(View.GONE);
+            }
+        }
         if (musicTitleTv == null) return;
         String title = MediaListenerService.title;
         String artist = MediaListenerService.artist;
@@ -1012,13 +1102,16 @@ public class MainActivity extends Activity {
             canvas.drawText("1/MIN x 1000", cx, cy - radius * 0.60f, paint);
 
             boolean live = tel.connected || tel.demo;
+            boolean gpsActive = !live && !Double.isNaN(gpsSpeedKmh)
+                    && (SystemClock.elapsedRealtime() - gpsSpeedMs) < 10000;
+            double shownSpeed = live ? tel.speed : (gpsActive ? gpsSpeedKmh : 0);
             paint.setColor(onSurfaceColor());
             paint.setTextSize(px(76));
             paint.setTypeface(displayTypeface(true));
-            canvas.drawText(live ? fmt(tel.speed, 0) : "0", cx, cy - radius * 0.16f, paint);
+            canvas.drawText((live || gpsActive) ? fmt(shownSpeed, 0) : "0", cx, cy - radius * 0.16f, paint);
             paint.setTextSize(px(19));
             paint.setColor(mutedColor());
-            canvas.drawText("km/h", cx, cy + radius * 0.02f, paint);
+            canvas.drawText(gpsActive ? "km/h · GPS" : "km/h", cx, cy + radius * 0.02f, paint);
 
             String badge = engineName().split(" ")[0] + " · "
                     + (prefs.getBoolean("fuel_ethanol", true) ? "ETANOL" : "GASOLINA");
@@ -1082,49 +1175,9 @@ public class MainActivity extends Activity {
         }
     }
 
-    class PodBgView extends View {
-        PodBgView(Context c) { super(c); }
-        @Override protected void onDraw(Canvas canvas) {
-            float cx = getWidth() / 2f, cy = getHeight() / 2f;
-            float r = Math.min(cx, cy) - px(2);
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            p.setColor(surfaceColor());
-            p.setShadowLayer(px(6), 0, px(3), Color.argb(40, 11, 28, 48));
-            canvas.drawCircle(cx, cy, r, p);
-            p.clearShadowLayer();
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(1);
-            p.setColor(outlineVariantColor());
-            canvas.drawCircle(cx, cy, r - px(1), p);
-            canvas.drawCircle(cx, cy, r * 0.86f, p);
-        }
-    }
-
-    class LoadPodView extends PodBgView {
-        LoadPodView(Context c) { super(c); }
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float cx = getWidth() / 2f, cy = getHeight() / 2f;
-            float r = Math.min(cx, cy) - px(2);
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(1);
-            p.setColor(outlineVariantColor());
-            canvas.drawCircle(cx, cy, r * 0.62f, p);
-            canvas.drawCircle(cx, cy, r * 0.38f, p);
-            canvas.drawLine(cx - r * 0.72f, cy, cx + r * 0.72f, cy, p);
-            canvas.drawLine(cx, cy - r * 0.72f, cx, cy + r * 0.72f, p);
-            double load = Double.isNaN(tel.load) ? 0 : Math.max(0, Math.min(100, tel.load));
-            double angle = Math.toRadians(150 + load * 2.4);
-            Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
-            dot.setColor(secondaryColor());
-            canvas.drawCircle(cx + (float) Math.cos(angle) * r * 0.62f,
-                    cy + (float) Math.sin(angle) * r * 0.62f, px(7), dot);
-        }
-    }
-
     class BarView extends View {
         float fraction = 0;
+        int barColor = 0;
         BarView(Context c) { super(c); }
         @Override protected void onDraw(Canvas canvas) {
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1133,54 +1186,10 @@ public class MainActivity extends Activity {
                     getHeight() / 2f, getHeight() / 2f, p);
             float f = Math.max(0, Math.min(1, fraction));
             if (f > 0) {
-                p.setColor(primaryColor());
+                p.setColor(barColor != 0 ? barColor : primaryColor());
                 canvas.drawRoundRect(new RectF(0, 0, getWidth() * f, getHeight()),
                         getHeight() / 2f, getHeight() / 2f, p);
             }
-        }
-    }
-
-    class StageRingView extends View {
-        StageRingView(Context c) { super(c); }
-        @Override protected void onDraw(Canvas canvas) {
-            float w = getWidth(), h = getHeight();
-            Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
-            glow.setShader(new RadialGradient(w / 2, h / 2, w / 2,
-                    withAlpha(primaryColor(), 70), withAlpha(primaryColor(), 0), Shader.TileMode.CLAMP));
-            canvas.drawOval(new RectF(0, 0, w, h), glow);
-            Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
-            ring.setStyle(Paint.Style.STROKE);
-            ring.setStrokeWidth(px(2));
-            ring.setColor(withAlpha(secondaryColor(), 90));
-            canvas.drawOval(new RectF(w * 0.08f, h * 0.18f, w * 0.92f, h * 0.88f), ring);
-            ring.setColor(withAlpha(secondaryColor(), 45));
-            canvas.drawOval(new RectF(w * 0.02f, h * 0.08f, w * 0.98f, h * 0.98f), ring);
-        }
-    }
-
-    class DockBgView extends View {
-        DockBgView(Context c) { super(c); }
-        @Override protected void onDraw(Canvas canvas) {
-            float w = getWidth(), h = getHeight();
-            float cx = w / 2f;
-            Path path = new Path();
-            path.moveTo(0, h);
-            path.lineTo(0, px(26));
-            path.quadTo(0, px(8), px(40), px(8));
-            path.lineTo(cx - px(120), px(8));
-            path.cubicTo(cx - px(70), px(8), cx - px(58), px(44), cx, px(44));
-            path.cubicTo(cx + px(58), px(44), cx + px(70), px(8), cx + px(120), px(8));
-            path.lineTo(w - px(40), px(8));
-            path.quadTo(w, px(8), w, px(26));
-            path.lineTo(w, h);
-            path.close();
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            p.setColor(lightTheme() ? Color.argb(240, 255, 255, 255) : Color.argb(240, 11, 28, 48));
-            canvas.drawPath(path, p);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(1);
-            p.setColor(outlineVariantColor());
-            canvas.drawPath(path, p);
         }
     }
 
@@ -1310,7 +1319,15 @@ public class MainActivity extends Activity {
      *  aberto pelo próprio launcher; completa com os padrões. */
     private List<String[]> recentDockApps() {
         List<String> pkgs = new ArrayList<>();
-        if (usageAccessGranted()) {
+        // 1. Apps fixados pelo usuário (toque longo na pill do footer)
+        for (String pkg : prefs.getString("pinned_apps", "").split(",")) {
+            if (pkg.isEmpty() || pkgs.contains(pkg)) continue;
+            if (getPackageManager().getLaunchIntentForPackage(pkg) == null) continue;
+            pkgs.add(pkg);
+            if (pkgs.size() >= 4) break;
+        }
+        // 2. Recentes do sistema (UsageStats) se autorizado
+        if (pkgs.size() < 4 && usageAccessGranted()) {
             try {
                 UsageStatsManager usm = (UsageStatsManager) getSystemService(USAGE_STATS_SERVICE);
                 long now = System.currentTimeMillis();
@@ -1511,6 +1528,14 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { confirmResetTrip(); }
         }));
         actions.addView(spacer(10, 1));
+        actions.addView(chipButton("Abasteci", new View.OnClickListener() {
+            @Override public void onClick(View v) { confirmResetRefuel(); }
+        }));
+        actions.addView(spacer(10, 1));
+        actions.addView(chipButton("Histórico", new View.OnClickListener() {
+            @Override public void onClick(View v) { showTripHistory(); }
+        }));
+        actions.addView(spacer(10, 1));
         actions.addView(chipButton("Ler falhas", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (tel.connected) { wantDtc = true; toast("Lendo falhas…"); }
@@ -1553,7 +1578,8 @@ public class MainActivity extends Activity {
         trow.addView(obdTripAvgTv);
         trow.addView(tu);
         trip.addView(trow);
-        String[] tripLabels = {"Distância", "Combustível", "Tempo", "Vel. média", "Custo/km*"};
+        String[] tripLabels = {"Distância", "Combustível", "Tempo", "Vel. média",
+                "Custo/km*", "Autonomia est.", "Desde abastec."};
         for (int i = 0; i < tripLabels.length; i++) {
             trip.addView(metricRow(tripLabels[i], obdTripValueTvs, i, i < tripLabels.length - 1));
         }
@@ -1627,9 +1653,13 @@ public class MainActivity extends Activity {
     private void confirmResetTrip() {
         new AlertDialog.Builder(this)
                 .setTitle("Zerar viagem?")
-                .setMessage("Distância, combustível e média da viagem atual voltam a zero.")
+                .setMessage("A viagem atual será arquivada no histórico e os contadores voltam a zero.")
                 .setPositiveButton("Zerar", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
+                        if (!tel.demo) {
+                            TripStore.archiveTrip(prefs, realTrip.distanceKm, realTrip.fuelL,
+                                    realTrip.timeMs, fuelPrice(), prefs.getBoolean("fuel_ethanol", true));
+                        }
                         Trip t = tel.demo ? demoTrip : realTrip;
                         t.distanceKm = 0; t.fuelL = 0; t.timeMs = 0;
                         synchronized (graph) { graph.clear(); }
@@ -1695,7 +1725,11 @@ public class MainActivity extends Activity {
         if (brandTv != null) brandTv.setText(carName());
         maybeAutoBrightness();
         if (brightnessBtnTv != null) {
-            brightnessBtnTv.setText(lightTheme() ? "☀  Claro" : "☾  Escuro");
+            brightnessBtnTv.setText(lightTheme() ? "Claro" : "Escuro");
+        }
+        if (brightnessIconIv != null) {
+            brightnessIconIv.setImageResource(lightTheme() ? R.drawable.ic_sun : R.drawable.ic_moon);
+            brightnessIconIv.setColorFilter(primaryColor());
         }
         refreshWeatherLabel();
         refreshNowPlaying();
@@ -1719,15 +1753,19 @@ public class MainActivity extends Activity {
             homeObdTagTv.setText(tel.demo ? "● Modo demo"
                     : (tel.connected ? "● OBD2 conectado" : "○ OBD2 desconectado"));
             homeObdTagTv.setTextColor(live ? successColor() : mutedColor());
-            homeIndicatorsTv.setText((live ? "● OBD2" : "○ OBD2")
-                    + (Double.isNaN(tel.fuelLevel) ? "" : "   ⛽ " + fmt(tel.fuelLevel, 0) + "%"));
+            homeIndicatorsTv.setText(live ? "● OBD2" : "○ OBD2");
+            if (homeFuelIconIv != null && homeFuelTopTv != null) {
+                boolean hasFuel = !Double.isNaN(tel.fuelLevel);
+                homeFuelIconIv.setVisibility(hasFuel ? View.VISIBLE : View.GONE);
+                homeFuelTopTv.setVisibility(hasFuel ? View.VISIBLE : View.GONE);
+                if (hasFuel) homeFuelTopTv.setText(fmt(tel.fuelLevel, 0) + "%");
+            }
             homeLoadTv.setText(Double.isNaN(tel.load) ? "--%" : fmt(tel.load, 0) + "%");
             homeLoadRpmTv.setText(fmt(tel.rpm, 0) + " rpm");
             styleFuelPills();
             updateStatusRows();
             if (tachView != null) tachView.invalidate();
             if (miniChart != null) miniChart.invalidate();
-            if (loadPod != null) loadPod.invalidate();
         }
 
         obdStatusTv.setText(tel.demo ? "● DEMO" : (tel.connected ? "● Conectado" : "○ " + tel.status));
@@ -1753,6 +1791,20 @@ public class MainActivity extends Activity {
             obdTripValueTvs[3].setText(fmt(trip.avgSpeed(), 0) + " km/h");
             obdTripValueTvs[4].setText(trip.avgKml() > 0
                     ? "R$ " + fmt(fuelPrice() / trip.avgKml(), 2) : "--");
+            double rangeKm = TripStore.estimateRangeKm(tel.fuelLevel,
+                    trip.avgKml() > 0 ? trip.avgKml() : refuelTrip.avgKml());
+            obdTripValueTvs[5].setText(Double.isNaN(rangeKm) ? "--" : "~" + fmt(rangeKm, 0) + " km");
+            obdTripValueTvs[6].setText(refuelTrip.distanceKm >= 0.1
+                    ? fmt(refuelTrip.distanceKm, 0) + " km · " + fmt(refuelTrip.avgKml(), 1) + " km/L"
+                    : "--");
+        }
+        if (highwayOverlay != null && highwayOverlay.getVisibility() == View.VISIBLE) {
+            boolean gpsActive = !live && !Double.isNaN(gpsSpeedKmh)
+                    && (SystemClock.elapsedRealtime() - gpsSpeedMs) < 10000;
+            double sp = live ? tel.speed : (gpsActive ? gpsSpeedKmh : 0);
+            highwaySpeedTv.setText((live || gpsActive) ? fmt(sp, 0) : "0");
+            highwayUnitTv.setText(gpsActive ? "km/h · GPS" : "km/h");
+            if (clockTv != null) highwayClockTv.setText(clockTv.getText());
         }
         if (obdEngineValueTvs[0] != null) {
             String[] engineValues = {
@@ -1775,21 +1827,53 @@ public class MainActivity extends Activity {
 
     private void updateStatusRows() {
         if (statusLabelTvs[0] == null) return;
+        int warnAmber = Color.rgb(217, 119, 6);
+        int alertRed = Color.rgb(210, 48, 60);
+        String alertMsg = null;
+
         if (!Double.isNaN(tel.fuelLevel)) {
-            setStatusRow(0, "TANQUE", fmt(tel.fuelLevel, 0) + " %", tel.fuelLevel / 100);
+            int c = tel.fuelLevel < 15 ? alertRed : (tel.fuelLevel < 25 ? warnAmber : 0);
+            if (tel.fuelLevel < 15) alertMsg = "RESERVA";
+            setStatusRow(0, "TANQUE", fmt(tel.fuelLevel, 0) + " %", tel.fuelLevel / 100, c);
         } else {
-            setStatusRow(0, "ADMISSÃO", fmt(tel.intake, 0) + " °C", (tel.intake + 10) / 80);
+            setStatusRow(0, "ADMISSÃO", fmt(tel.intake, 0) + " °C", (tel.intake + 10) / 80, 0);
         }
-        setStatusRow(1, "BATERIA", fmt(tel.voltage, 1) + " V", (tel.voltage - 11) / 4);
-        setStatusRow(2, "MOTOR", fmt(tel.coolant, 0) + " °C", tel.coolant / 130);
+        int batColor = 0;
+        if (!Double.isNaN(tel.voltage) && (tel.voltage < 11.8 || tel.voltage > 14.9)) {
+            batColor = alertRed;
+            alertMsg = "BATERIA";
+        }
+        setStatusRow(1, "BATERIA", fmt(tel.voltage, 1) + " V", (tel.voltage - 11) / 4, batColor);
+
+        int engColor = 0;
+        if (!Double.isNaN(tel.coolant)) {
+            if (tel.coolant > 102) { engColor = alertRed; alertMsg = "MOTOR QUENTE"; }
+            else if (tel.coolant > 96) { engColor = warnAmber; }
+        }
+        setStatusRow(2, "MOTOR", fmt(tel.coolant, 0) + " °C", tel.coolant / 130, engColor);
+
         if (!Double.isNaN(tel.oilTemp)) {
-            setStatusRow(3, "TEMP. ÓLEO", fmt(tel.oilTemp, 0) + " °C", tel.oilTemp / 150);
+            int oilColor = tel.oilTemp > 120 ? alertRed : (tel.oilTemp > 110 ? warnAmber : 0);
+            setStatusRow(3, "TEMP. ÓLEO", fmt(tel.oilTemp, 0) + " °C", tel.oilTemp / 150, oilColor);
         } else {
-            setStatusRow(3, "MAP", fmt(tel.map, 0) + " kPa", tel.map / 120);
+            setStatusRow(3, "MAP", fmt(tel.map, 0) + " kPa", tel.map / 120, 0);
+        }
+        if (!Double.isNaN(tel.milDistance) && tel.milDistance > 0 && alertMsg == null) {
+            alertMsg = "INJEÇÃO (MIL)";
+        }
+        if (homeIndicatorsTv != null) {
+            if (alertMsg != null) {
+                homeIndicatorsTv.setText("● ALERTA: " + alertMsg);
+                homeIndicatorsTv.setTextColor(alertRed);
+            } else {
+                boolean live = tel.connected || tel.demo;
+                homeIndicatorsTv.setText(live ? "● OBD2" : "○ OBD2");
+                homeIndicatorsTv.setTextColor(live ? successColor() : mutedColor());
+            }
         }
     }
 
-    private void setStatusRow(int i, String label, String value, double fraction) {
+    private void setStatusRow(int i, String label, String value, double fraction, int alertColor) {
         statusLabelTvs[i].setText(label);
         int icon = R.drawable.ic_gauge;
         if (label.contains("TANQUE")) icon = R.drawable.ic_fuel;
@@ -1799,10 +1883,12 @@ public class MainActivity extends Activity {
         else if (label.contains("ADMISS")) icon = R.drawable.ic_thermometer;
         if (statusIconIvs[i] != null) {
             statusIconIvs[i].setImageResource(icon);
-            statusIconIvs[i].setColorFilter(primaryColor());
+            statusIconIvs[i].setColorFilter(alertColor != 0 ? alertColor : primaryColor());
         }
         statusValueTvs[i].setText(value);
+        statusValueTvs[i].setTextColor(alertColor != 0 ? alertColor : onSurfaceColor());
         statusBars[i].fraction = Double.isNaN(fraction) ? 0 : (float) fraction;
+        statusBars[i].barColor = alertColor;
         statusBars[i].invalidate();
     }
 
@@ -1912,6 +1998,9 @@ public class MainActivity extends Activity {
         realTrip.distanceKm = prefs.getFloat("trip_km", 0);
         realTrip.fuelL = prefs.getFloat("trip_l", 0);
         realTrip.timeMs = prefs.getLong("trip_ms", 0);
+        refuelTrip.distanceKm = prefs.getFloat("refuel_km", 0);
+        refuelTrip.fuelL = prefs.getFloat("refuel_l", 0);
+        refuelTrip.timeMs = prefs.getLong("refuel_ms", 0);
     }
 
     private void saveTrip() {
@@ -1919,7 +2008,42 @@ public class MainActivity extends Activity {
                 .putFloat("trip_km", (float) realTrip.distanceKm)
                 .putFloat("trip_l", (float) realTrip.fuelL)
                 .putLong("trip_ms", realTrip.timeMs)
+                .putFloat("refuel_km", (float) refuelTrip.distanceKm)
+                .putFloat("refuel_l", (float) refuelTrip.fuelL)
+                .putLong("refuel_ms", refuelTrip.timeMs)
                 .apply();
+    }
+
+    // ---------- velocidade via GPS (fallback quando OBD2 desconectado) ----------
+    private void startGpsSpeed() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED) return;
+        try {
+            gpsManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (gpsManager == null) return;
+            gpsListener = new LocationListener() {
+                @Override public void onLocationChanged(Location loc) {
+                    if (loc != null && loc.hasSpeed()) {
+                        double kmh = loc.getSpeed() * 3.6;
+                        gpsSpeedKmh = kmh < 1.5 ? 0 : kmh;
+                        gpsSpeedMs = SystemClock.elapsedRealtime();
+                    }
+                }
+                @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
+                @Override public void onProviderEnabled(String provider) { }
+                @Override public void onProviderDisabled(String provider) { }
+            };
+            if (gpsManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                gpsManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 1f, gpsListener);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void stopGpsSpeed() {
+        if (gpsManager != null && gpsListener != null) {
+            try { gpsManager.removeUpdates(gpsListener); } catch (Exception ignored) { }
+        }
+        gpsListener = null;
     }
 
     // ---------- OBD2 / ELM327 Bluetooth (SPP) ----------
@@ -1947,7 +2071,153 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void togglePinApp(String pkg, String label) {
+        List<String> pinned = new ArrayList<String>();
+        for (String p : prefs.getString("pinned_apps", "").split(",")) {
+            if (!p.isEmpty() && !pinned.contains(p)) pinned.add(p);
+        }
+        if (pinned.contains(pkg)) {
+            pinned.remove(pkg);
+            toast("Desafixado do dock: " + label);
+        } else {
+            if (pinned.size() >= 4) pinned.remove(pinned.size() - 1);
+            pinned.add(0, pkg);
+            toast("Fixado no dock: " + label);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < pinned.size(); i++) {
+            if (i > 0) sb.append(",");
+            sb.append(pinned.get(i));
+        }
+        prefs.edit().putString("pinned_apps", sb.toString()).apply();
+        recreate();
+    }
+
+    private void confirmResetRefuel() {
+        new AlertDialog.Builder(this)
+                .setTitle("Registrar abastecimento?")
+                .setMessage("Zera o contador \"Desde o abastecimento\" para acompanhar este tanque.")
+                .setPositiveButton("Zerar tanque", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        refuelTrip.distanceKm = 0;
+                        refuelTrip.fuelL = 0;
+                        refuelTrip.timeMs = 0;
+                        saveTrip();
+                        refreshUi();
+                        toast("Contador de abastecimento zerado");
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void showTripHistory() {
+        final List<TripStore.TripRecord> list = TripStore.loadHistory(prefs);
+        if (list.isEmpty()) {
+            toast("Nenhuma viagem salva ainda (salva automaticamente ao zerar viagem >= 0,2 km)");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (TripStore.TripRecord r : list) {
+            long mins = r.timeMs / 60000;
+            sb.append(r.formattedDate()).append(" · ")
+                    .append(r.ethanol ? "Etanol" : "Gasolina").append("\n  ")
+                    .append(fmt(r.distanceKm, 1)).append(" km · ")
+                    .append(r.avgKml() > 0 ? fmt(r.avgKml(), 1) + " km/L" : "--").append(" · ")
+                    .append(r.costPerKm > 0 ? "R$ " + fmt(r.costPerKm, 2) + "/km" : "--").append(" · ")
+                    .append(mins).append(" min\n\n");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Histórico de viagens (" + list.size() + ")")
+                .setMessage(sb.toString().trim())
+                .setPositiveButton("Fechar", null)
+                .setNeutralButton("Limpar histórico", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        TripStore.clearHistory(prefs);
+                        toast("Histórico limpo");
+                    }
+                })
+                .show();
+    }
+
+    private FrameLayout buildHighwayOverlay() {
+        FrameLayout ov = new FrameLayout(this);
+        ov.setBackgroundColor(Color.rgb(3, 5, 8));
+        LinearLayout box = col();
+        box.setGravity(Gravity.CENTER);
+        highwayClockTv = tvDisplay("--:--", 38, Color.argb(170, 211, 228, 254), true);
+        highwayClockTv.setGravity(Gravity.CENTER);
+        box.addView(highwayClockTv);
+        box.addView(spacer(1, 26));
+        highwaySpeedTv = tvDisplay("0", 148, Color.argb(230, 232, 240, 255), true);
+        highwaySpeedTv.setGravity(Gravity.CENTER);
+        box.addView(highwaySpeedTv);
+        highwayUnitTv = tv("km/h", 24, Color.argb(140, 204, 195, 215), false);
+        highwayUnitTv.setGravity(Gravity.CENTER);
+        box.addView(highwayUnitTv);
+        box.addView(spacer(1, 44));
+        TextView hint = tv("Modo Rodovia · toque na tela para voltar", 15, Color.argb(95, 204, 195, 215), false);
+        hint.setGravity(Gravity.CENTER);
+        box.addView(hint);
+        ov.addView(box, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ov.setClickable(true);
+        ov.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                highwayOverlay.setVisibility(View.GONE);
+                applyBrightness();
+            }
+        });
+        return ov;
+    }
+
+    private void showHighwayMode() {
+        if (highwayOverlay == null) return;
+        highwayOverlay.setVisibility(View.VISIBLE);
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = Math.min(brightnessLevel(), 0.14f);
+        getWindow().setAttributes(lp);
+        refreshUi();
+    }
+
     private void pickObdDevice() {
+        String[] types = {
+                "Bluetooth clássico (ELM327 SPP)",
+                "Bluetooth Low Energy (ELM327 BLE)",
+                "Wi-Fi (ELM327 TCP 192.168.0.10:35000)"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Tipo do adaptador OBD2")
+                .setItems(types, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        if (which == 2) pickWifiObd();
+                        else pickBtObd(which == 1 ? "ble" : "spp");
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void pickWifiObd() {
+        final EditText input = new EditText(this);
+        input.setText(prefs.getString("obd_wifi_addr", "192.168.0.10:35000"));
+        input.setSelection(input.getText().length());
+        new AlertDialog.Builder(this)
+                .setTitle("Adaptador OBD2 Wi-Fi (IP:porta)")
+                .setView(input)
+                .setPositiveButton("Conectar", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        String addr = input.getText().toString().trim();
+                        if (addr.isEmpty()) return;
+                        prefs.edit().putString("obd_wifi_addr", addr).apply();
+                        connectObd("wifi", addr, "Wi-Fi " + addr);
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void pickBtObd(final String mode) {
         if (!ensureBtPermission()) return;
         BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
         if (adapter == null) { toast("Esta central não expõe Bluetooth pro Android"); return; }
@@ -1967,67 +2237,90 @@ public class MainActivity extends Activity {
             names[i] = (name == null ? "Sem nome" : name) + "\n" + devices.get(i).getAddress();
         }
         new AlertDialog.Builder(this)
-                .setTitle("Escolha o adaptador OBD2")
+                .setTitle("Escolha o adaptador OBD2 (" + mode.toUpperCase(Locale.ROOT) + ")")
                 .setItems(names, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
                         BluetoothDevice dev = devices.get(which);
                         String name;
                         try { name = dev.getName(); } catch (SecurityException e) { name = "OBD2"; }
-                        connectObd(dev.getAddress(), name == null ? "OBD2" : name);
+                        connectObd(mode, dev.getAddress(), name == null ? "OBD2" : name);
                     }
                 })
                 .setNegativeButton("Cancelar", null)
                 .show();
     }
 
+    private void cancelObdReconnect() {
+        if (obdReconnectRunnable != null) {
+            ui.removeCallbacks(obdReconnectRunnable);
+            obdReconnectRunnable = null;
+        }
+    }
+
+    private void scheduleObdReconnect(final String mode, final String addr, final String name) {
+        cancelObdReconnect();
+        if (!prefs.getBoolean("obd_auto", true) || tel.demo) return;
+        obdReconnectRunnable = new Runnable() {
+            @Override public void run() {
+                if (!tel.connected && !tel.demo && prefs.getBoolean("obd_auto", true)) {
+                    connectObd(mode, addr, name);
+                }
+            }
+        };
+        ui.postDelayed(obdReconnectRunnable, 15000);
+    }
+
     private void disconnectObd(String status) {
+        cancelObdReconnect();
         obdRunning = false;
         tel.connected = false;
         tel.status = status;
-        try { if (obdSocket != null) obdSocket.close(); } catch (Exception ignored) { }
-        obdSocket = null;
+        if (obdTransport != null) {
+            obdTransport.close();
+            obdTransport = null;
+        }
         saveTrip();
     }
 
-    private void connectObd(final String mac, final String name) {
-        if (!ensureBtPermission()) return;
+    private void connectObd(final String mode, final String addr, final String name) {
+        if (!"wifi".equals(mode) && !ensureBtPermission()) return;
         tel.demo = false;
         disconnectObd("Conectando…");
         tel.status = "Conectando em " + name + "…";
         obdRunning = true;
         obdThread = new Thread(new Runnable() {
-            @Override public void run() { obdLoop(mac, name); }
+            @Override public void run() { obdLoop(mode, addr, name); }
         }, "obd");
         obdThread.start();
     }
 
-    private void obdLoop(String mac, String name) {
-        BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
-        if (adapter == null) { tel.status = "Sem Bluetooth"; return; }
-        BluetoothDevice device = adapter.getRemoteDevice(mac);
-        try { adapter.cancelDiscovery(); } catch (SecurityException ignored) { }
-
-        BluetoothSocket socket = null;
+    private void obdLoop(String mode, String addr, String name) {
+        ObdTransport transport = null;
         try {
-            try {
-                socket = device.createRfcommSocketToServiceRecord(SPP_UUID);
-            } catch (Exception e) {
-                // Clones baratos às vezes só aceitam o canal 1 direto.
-                Method m = device.getClass().getMethod("createRfcommSocket", int.class);
-                socket = (BluetoothSocket) m.invoke(device, 1);
+            if ("wifi".equals(mode)) {
+                String[] parts = addr.split(":");
+                String host = parts[0].trim();
+                int port = parts.length > 1 ? Integer.parseInt(parts[1].trim()) : 35000;
+                transport = new ObdTransport.WifiTransport(host, port);
+            } else {
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                if (adapter == null) { tel.status = "Sem Bluetooth"; return; }
+                transport = "ble".equals(mode)
+                        ? new ObdTransport.BleTransport(this, adapter, addr)
+                        : new ObdTransport.SppTransport(adapter, addr);
             }
-            socket.connect();
         } catch (Exception e) {
             tel.connected = false;
             tel.status = "Não conectou no " + name;
-            postToast("Não conectou no adaptador. Confira se ele está pareado, com a ignição ligada e sem outro app (Torque etc.) usando ele.");
+            postToast("Não conectou no adaptador. Confira se está ligado/pareado e livre.");
+            if (obdRunning) scheduleObdReconnect(mode, addr, name);
             return;
         }
 
-        obdSocket = socket;
+        obdTransport = transport;
         try {
-            InputStream in = socket.getInputStream();
-            OutputStream out = socket.getOutputStream();
+            InputStream in = transport.getInputStream();
+            OutputStream out = transport.getOutputStream();
 
             sendCmd(out, in, "ATZ", 4000);      // reset
             sendCmd(out, in, "ATE0", 1000);     // eco desligado
@@ -2045,8 +2338,8 @@ public class MainActivity extends Activity {
 
             tel.connected = true;
             tel.status = "Conectado";
-            prefs.edit().putString("obd_mac", mac).putString("obd_name", name)
-                    .putBoolean("obd_auto", true).apply();
+            prefs.edit().putString("obd_mac", addr).putString("obd_name", name)
+                    .putString("obd_mode", mode).putBoolean("obd_auto", true).apply();
             postToast("OBD2 conectado: " + name);
             lastIntegrateMs = SystemClock.elapsedRealtime();
 
@@ -2077,7 +2370,9 @@ public class MainActivity extends Activity {
 
                 computeConsumption();
                 long now = SystemClock.elapsedRealtime();
-                integrate(realTrip, now - lastIntegrateMs);
+                long dt = now - lastIntegrateMs;
+                integrate(realTrip, dt);
+                integrate(refuelTrip, dt);
                 lastIntegrateMs = now;
                 tel.lastUpdateMs = now;
                 pushGraph();
@@ -2085,13 +2380,14 @@ public class MainActivity extends Activity {
             }
         } catch (Exception e) {
             if (obdRunning) {
-                tel.status = "Conexão OBD2 caiu";
-                postToast("Conexão com o ELM327 caiu. Toque em Conectar OBD2 pra tentar de novo.");
+                tel.status = "Reconectando OBD2…";
+                postToast("Conexão OBD2 caiu — tentando reconectar em 15s.");
+                scheduleObdReconnect(mode, addr, name);
             }
         } finally {
             tel.connected = false;
-            try { socket.close(); } catch (Exception ignored) { }
-            if (obdSocket == socket) obdSocket = null;
+            transport.close();
+            if (obdTransport == transport) obdTransport = null;
         }
     }
 
@@ -2719,24 +3015,6 @@ public class MainActivity extends Activity {
         bgIv.setImageBitmap(recoloredModel());
     }
 
-    /** Matriz de rotação de matiz (YIQ) pros graus informados. */
-    private ColorMatrix hueRotationMatrix(float degrees) {
-        double rad = Math.toRadians(degrees);
-        float cos = (float) Math.cos(rad);
-        float sin = (float) Math.sin(rad);
-        return new ColorMatrix(new float[]{
-                0.213f + cos * 0.787f - sin * 0.213f,
-                0.715f - cos * 0.715f - sin * 0.715f,
-                0.072f - cos * 0.072f + sin * 0.928f, 0, 0,
-                0.213f - cos * 0.213f + sin * 0.143f,
-                0.715f + cos * 0.285f + sin * 0.140f,
-                0.072f - cos * 0.072f - sin * 0.283f, 0, 0,
-                0.213f - cos * 0.213f - sin * 0.787f,
-                0.715f - cos * 0.715f + sin * 0.715f,
-                0.072f + cos * 0.928f + sin * 0.072f, 0, 0,
-                0, 0, 0, 1, 0});
-    }
-
     private static Bitmap modelCache;
     private static String modelCacheKey;
 
@@ -2797,10 +3075,18 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private String appVersionName() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (info != null && info.versionName != null) return info.versionName;
+        } catch (Exception ignored) { }
+        return "1.1.0";
+    }
+
     private void showAbout() {
         int w = getResources().getDisplayMetrics().widthPixels;
         int h = getResources().getDisplayMetrics().heightPixels;
-        String msg = "208 Launcher v0.6.1\n"
+        String msg = "208 Launcher v" + appVersionName() + "\n"
                 + "Central: " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
                 + "Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n"
                 + "Tela: " + w + "×" + h + " px\n"
