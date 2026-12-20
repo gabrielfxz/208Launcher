@@ -117,6 +117,7 @@ public class MainActivity extends Activity {
         volatile double oilTemp = Double.NaN, ambient = Double.NaN, baro = Double.NaN;
         volatile double timing = Double.NaN, trimShort = Double.NaN, trimLong = Double.NaN;
         volatile double equivRatio = Double.NaN, catTemp = Double.NaN, milDistance = Double.NaN;
+        volatile double rpmHz = 0;
         volatile String vin = null;
         volatile long lastUpdateMs = 0;
     }
@@ -176,6 +177,8 @@ public class MainActivity extends Activity {
     private LocationManager gpsManager;
     private LocationListener gpsListener;
     private final Set<Integer> supportedPids = new HashSet<Integer>();
+    private final Set<Integer> unsupportedPids = new HashSet<Integer>();
+    private boolean fastRespCount = true;
     private boolean mafUnsupported = false;
     private long lastIntegrateMs = 0;
     private double demoPhase = 0;
@@ -1136,8 +1139,41 @@ public class MainActivity extends Activity {
 
     // ---------- views customizadas do cockpit ----------
     class TachView extends View {
+        private float displayRpm = 0f;
+        private float displaySpeed = 0f;
+        private long lastFrameMs = 0L;
+
         TachView(Context c) { super(c); }
+
         @Override protected void onDraw(Canvas canvas) {
+            long nowMs = SystemClock.elapsedRealtime();
+            float dt = lastFrameMs == 0L ? 0.016f : Math.min(0.1f, Math.max(0.001f, (nowMs - lastFrameMs) / 1000f));
+            lastFrameMs = nowMs;
+            boolean needNextFrame = false;
+            float targetRpm = (float) Math.max(0, Math.min(8000, tel.rpm));
+            float diff = targetRpm - displayRpm;
+            if (Math.abs(diff) > 4f) {
+                float alpha = 1f - (float) Math.exp(-dt * 18.0);
+                displayRpm += diff * alpha;
+                needNextFrame = true;
+            } else {
+                displayRpm = targetRpm;
+            }
+
+            boolean live = tel.connected || tel.demo;
+            boolean gpsActive = !live && !Double.isNaN(gpsSpeedKmh)
+                    && (SystemClock.elapsedRealtime() - gpsSpeedMs) < 10000;
+            float targetSpeed = (float) (live ? tel.speed : (gpsActive ? gpsSpeedKmh : 0));
+            float sDiff = targetSpeed - displaySpeed;
+            if (Math.abs(sDiff) > 0.25f) {
+                float sAlpha = 1f - (float) Math.exp(-dt * 16.0);
+                displaySpeed += sDiff * sAlpha;
+                needNextFrame = true;
+            } else {
+                displaySpeed = targetSpeed;
+            }
+            if (needNextFrame) postInvalidateOnAnimation();
+
             float w = getWidth(), h = getHeight();
             float cx = w / 2f, cy = h * 0.58f;
             float radius = Math.min(w * 0.36f, h * 0.54f);
@@ -1151,27 +1187,25 @@ public class MainActivity extends Activity {
             // Trilha 0..8 (210° de varredura, de 195° a -15°)
             paint.setColor(lightTheme() ? Color.argb(115, 204, 195, 215) : Color.argb(64, 149, 141, 161));
             canvas.drawArc(arc, 165, 210, false, paint);
-            // Vermelho calibrado pro conta-giros (sempre vermelho, sem estourar)
-            int rpmRedStart = lightTheme() ? Color.rgb(184, 41, 61) : Color.rgb(207, 58, 78);
-            int rpmRedEnd = lightTheme() ? Color.rgb(220, 76, 88) : Color.rgb(232, 100, 110);
-            // Faixa 6..8 (redline) translúcida fixa em vermelho suave
+            // Faixa final 6..8 (redline) sempre em vermelho calibrado
+            int redlineColor = lightTheme() ? Color.rgb(184, 41, 61) : Color.rgb(215, 62, 78);
             paint.setColor(lightTheme() ? Color.argb(82, 200, 48, 60) : Color.argb(96, 224, 72, 84));
             canvas.drawArc(arc, 165 + 210f * 6 / 8, 210f * 2 / 8, false, paint);
-            // Arco ativo 0 -> rpm/1000
-            double rpmK = Math.max(0, Math.min(8, tel.rpm / 1000.0));
+            // Arco ativo 0 -> rpm/1000 na cor de destaque (suavizado 60 fps)
+            double rpmK = Math.max(0, Math.min(8, displayRpm / 1000.0));
             if (rpmK > 0.02) {
                 paint.setShader(new LinearGradient(cx - radius, cy, cx + radius, cy - radius,
-                        rpmRedStart, rpmRedEnd, Shader.TileMode.CLAMP));
+                        primaryColor(), secondaryColor(), Shader.TileMode.CLAMP));
                 canvas.drawArc(arc, 165, (float) (210 * rpmK / 8), false, paint);
                 paint.setShader(null);
             }
-            // Números 0..8
+            // Números 0..8 (6..8 em vermelho)
             paint.setStyle(Paint.Style.FILL);
             paint.setTextSize(px(21));
             paint.setTypeface(displayTypeface(true));
             paint.setTextAlign(Paint.Align.CENTER);
             for (int i = 0; i <= 8; i++) {
-                paint.setColor(i >= 6 ? rpmRedStart : onSurfaceColor());
+                paint.setColor(i >= 6 ? redlineColor : onSurfaceColor());
                 double angle = Math.toRadians(165 + 210.0 * i / 8);
                 float nx = cx + (float) Math.cos(angle) * (radius - px(38));
                 float ny = cy + (float) Math.sin(angle) * (radius - px(38)) + px(7);
@@ -1182,12 +1216,9 @@ public class MainActivity extends Activity {
             paint.setTypeface(bodyTypeface(false));
             canvas.drawText("1/MIN x 1000", cx, cy - radius * 0.60f, paint);
 
-            boolean live = tel.connected || tel.demo;
-            boolean gpsActive = !live && !Double.isNaN(gpsSpeedKmh)
-                    && (SystemClock.elapsedRealtime() - gpsSpeedMs) < 10000;
-            double shownSpeed = live ? tel.speed : (gpsActive ? gpsSpeedKmh : 0);
+            double shownSpeed = displaySpeed;
             int speedLimit = prefs.getInt("speed_limit_kmh", 0);
-            boolean overSpeed = speedLimit > 0 && (live || gpsActive) && shownSpeed > speedLimit;
+            boolean overSpeed = speedLimit > 0 && (live || gpsActive) && targetSpeed > speedLimit;
             // Shift Light (EC5 manual): 0=off, 1=eco 2800rpm, 2=sport 5800rpm
             int shiftMode = prefs.getInt("shift_light_mode", 0);
             if (live && shiftMode > 0) {
@@ -2072,6 +2103,7 @@ public class MainActivity extends Activity {
         obdStripTv.setText(live
                 ? "Velocidade " + fmt(tel.speed, 0) + " km/h   ·   Vazão " + fmt(tel.fuelFlowLh, 1)
                         + " L/h   ·   " + (prefs.getBoolean("fuel_ethanol", true) ? "Etanol" : "Gasolina")
+                        + (tel.rpmHz > 0.5 ? "   ·   " + fmt(tel.rpmHz, 1) + " Hz" : "")
                 : "Pareie o adaptador ELM327 no Bluetooth da central e toque em Conectar OBD2.");
         if (graphView != null) graphView.invalidate();
     }
@@ -2872,44 +2904,68 @@ public class MainActivity extends Activity {
             sendCmd(out, in, "ATL0", 1000);     // sem linefeed
             sendCmd(out, in, "ATS0", 1000);     // sem espaços
             sendCmd(out, in, "ATH0", 1000);     // sem headers
-            sendCmd(out, in, "ATAT1", 1000);    // timing adaptativo
+            sendCmd(out, in, "ATAT2", 1000);    // timing adaptativo agressivo (mais rápido)
+            sendCmd(out, in, "ATST10", 1000);   // timeout interno ~64 ms em vez de 200 ms
             sendCmd(out, in, "ATSP0", 1000);    // protocolo automático
+            supportedPids.clear();
+            unsupportedPids.clear();
             String probe = sendCmd(out, in, "0100", 6000); // dispara a busca de protocolo
             parseSupported(probe, 0x00);
             if (supportedPids.contains(0x20)) parseSupported(sendCmd(out, in, "0120", 3000), 0x20);
             if (supportedPids.contains(0x40)) parseSupported(sendCmd(out, in, "0140", 3000), 0x40);
             mafUnsupported = !supportedPids.isEmpty() && !supportedPids.contains(0x10);
+            // Testa sufixo "1" (1 resposta CAN) que elimina espera de 200 ms no ELM327.
+            String fastProbe = sendCmd(out, in, "010C1", 800);
+            fastRespCount = fastProbe != null && fastProbe.replaceAll("[^0-9A-Fa-f]", "")
+                    .toUpperCase(Locale.ROOT).contains("410C");
             readVin(out, in);
 
             tel.connected = true;
             tel.status = "Conectado";
             prefs.edit().putString("obd_mac", addr).putString("obd_name", name)
                     .putString("obd_mode", mode).putBoolean("obd_auto", true).apply();
-            postToast("OBD2 conectado: " + name);
+            postToast("OBD2 conectado: " + name + (fastRespCount ? " (modo rápido)" : ""));
             lastIntegrateMs = SystemClock.elapsedRealtime();
 
             int cycle = 0;
+            int slowIdx = 0;
+            long hzStartMs = SystemClock.elapsedRealtime();
+            int hzCount = 0;
             while (obdRunning) {
                 if (wantDtc) { wantDtc = false; readDtcs(out, in); }
                 if (wantClearDtc) { wantClearDtc = false; sendCmd(out, in, "04", 3000); postToast("Falhas apagadas (se a ECU aceitou)"); }
 
-                // Rápidos toda volta; lentos em rodízio pra não travar clones lentos.
+                // RPM + velocidade em toda volta para painel fluido;
+                // sensores lentos (temp, tanque, bateria, trims) 1 por vez a cada 4 voltas.
                 queryPid(out, in, 0x0C); // RPM
                 queryPid(out, in, 0x0D); // velocidade
-                switch (cycle % 10) {
-                    case 0: queryPid(out, in, 0x05); break; // temperatura motor
-                    case 1: queryPid(out, in, 0x0B); break; // MAP
-                    case 2: queryPid(out, in, 0x04); queryPid(out, in, 0x11); break; // carga + borboleta
-                    case 3: queryPid(out, in, 0x0F); break; // admissão
-                    case 4:
-                        if (!mafUnsupported) queryPid(out, in, 0x10); // MAF (se existir)
-                        queryPid(out, in, 0x42); // tensão módulo
-                        break;
-                    case 5: queryPid(out, in, 0x2F); readVoltage(out, in); break; // tanque + ATRV
-                    case 6: queryPid(out, in, 0x5C); queryPid(out, in, 0x46); break; // óleo + ambiente
-                    case 7: queryPid(out, in, 0x0E); queryPid(out, in, 0x33); break; // avanço + barométrica
-                    case 8: queryPid(out, in, 0x06); queryPid(out, in, 0x07); break; // fuel trims
-                    case 9: queryPid(out, in, 0x44); queryPid(out, in, 0x21); break; // lambda comandado + km com MIL
+                if (tachView != null) tachView.postInvalidateOnAnimation();
+                hzCount++;
+                long hzNow = SystemClock.elapsedRealtime();
+                if (hzNow - hzStartMs >= 2000) {
+                    tel.rpmHz = hzCount * 1000.0 / (hzNow - hzStartMs);
+                    hzStartMs = hzNow;
+                    hzCount = 0;
+                }
+
+                if (cycle % 4 == 0) {
+                    switch (slowIdx % 14) {
+                        case 0: queryPid(out, in, 0x0B); break; // MAP (consumo)
+                        case 1: queryPid(out, in, 0x05); break; // temperatura motor
+                        case 2: queryPid(out, in, 0x04); break; // carga motor
+                        case 3: queryPid(out, in, 0x0F); break; // admissão
+                        case 4: if (!mafUnsupported) queryPid(out, in, 0x10); break; // MAF
+                        case 5: queryPid(out, in, 0x2F); break; // tanque
+                        case 6: readVoltage(out, in); break;    // bateria ATRV
+                        case 7: queryPid(out, in, 0x42); break; // tensão módulo
+                        case 8: queryPid(out, in, 0x5C); break; // óleo
+                        case 9: queryPid(out, in, 0x46); break; // ambiente
+                        case 10: queryPid(out, in, 0x0E); break; // avanço
+                        case 11: queryPid(out, in, 0x06); break; // trim curto
+                        case 12: queryPid(out, in, 0x07); break; // trim longo
+                        case 13: queryPid(out, in, 0x21); break; // km com MIL
+                    }
+                    slowIdx++;
                 }
                 cycle++;
 
@@ -2953,13 +3009,18 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         long deadline = SystemClock.elapsedRealtime() + timeoutMs;
         while (SystemClock.elapsedRealtime() < deadline) {
-            if (in.available() > 0) {
-                int b = in.read();
-                if (b < 0) break;
-                if (b == '>') break;
-                sb.append((char) b);
+            int avail = in.available();
+            if (avail > 0) {
+                byte[] buf = new byte[Math.min(avail, 128)];
+                int n = in.read(buf);
+                if (n < 0) break;
+                for (int i = 0; i < n; i++) {
+                    char c = (char) (buf[i] & 0xFF);
+                    if (c == '>') return sb.toString();
+                    sb.append(c);
+                }
             } else {
-                try { Thread.sleep(8); } catch (InterruptedException e) { break; }
+                try { Thread.sleep(2); } catch (InterruptedException e) { break; }
             }
         }
         return sb.toString();
@@ -2992,10 +3053,13 @@ public class MainActivity extends Activity {
     }
 
     private void queryPid(OutputStream out, InputStream in, int pid) throws IOException {
+        if (unsupportedPids.contains(pid)) return;
         if (!supportedPids.isEmpty() && !supportedPids.contains(pid)) return;
-        String resp = sendCmd(out, in, String.format(Locale.ROOT, "01%02X", pid), 1200);
+        String cmd = String.format(Locale.ROOT, fastRespCount ? "01%02X1" : "01%02X", pid);
+        String resp = sendCmd(out, in, cmd, 500);
         if (resp.contains("NO DATA") || resp.contains("ERROR")) {
             if (pid == 0x10) mafUnsupported = true;
+            if (pid != 0x0C && pid != 0x0D) unsupportedPids.add(pid);
             return;
         }
         int[] b = parsePidData(resp, pid);
