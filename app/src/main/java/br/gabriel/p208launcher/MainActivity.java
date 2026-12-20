@@ -471,12 +471,10 @@ public class MainActivity extends Activity {
         leftCard.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showObd(); }
         });
-        LinearLayout leftHeader = row();
-        leftHeader.setGravity(Gravity.CENTER_VERTICAL);
-        leftHeader.addView(sectionLabel("⌖  COMPUTADOR OBD2"), lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        homeObdTagTv = tv("—", 15, mutedColor(), true);
-        leftHeader.addView(homeObdTagTv);
-        leftCard.addView(leftHeader);
+        leftCard.addView(sectionLabel("⌖  COMPUTADOR OBD2"));
+        homeObdTagTv = tv("○ OBD2 desconectado", 13, mutedColor(), true);
+        homeObdTagTv.setPadding(0, px(3), 0, 0);
+        leftCard.addView(homeObdTagTv);
         leftCard.addView(homeDivider());
         leftCard.addView(tv("Consumo médio", 16, mutedColor(), false));
         LinearLayout avgRow = row();
@@ -489,7 +487,7 @@ public class MainActivity extends Activity {
         leftCard.addView(avgRow);
         miniChart = new MiniChartView(this);
         leftCard.addView(miniChart, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, px(210)));
+                ViewGroup.LayoutParams.MATCH_PARENT, px(192)));
         leftCard.addView(homeDivider());
         LinearLayout instantRow = row();
         instantRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -591,22 +589,27 @@ public class MainActivity extends Activity {
         homeCostTv = (TextView) costCard.getTag();
         place(frame, costCard, 710, 540, 170, 54);
 
-        // Barra inferior (estilo do exemplo): pills de apps em cima,
-        // volume + música + player + atalhos embaixo.
+        // Barra inferior: pills de apps recentes + Rádio + Apps em cima,
+        // volume + música + player + OBD2/Config embaixo.
         LinearLayout bottomPanel = col();
         bottomPanel.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 0));
-        bottomPanel.setPadding(px(16), px(10), px(16), px(12));
+        bottomPanel.setPadding(px(16), px(8), px(16), px(8));
         LinearLayout pills = row();
         for (String[] recent : recentDockApps()) {
             pills.addView(appPill(recent[0], new String[]{recent[1]}, recent[1]),
-                    lp(0, px(48), 1));
+                    lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
             pills.addView(spacer(10, 1));
         }
         pills.addView(appPill("Rádio",
                 new String[]{"com.android.fmradio", "com.mediatek.fmradio",
-                        "com.syu.radio", "com.fyt.radio"}, "radio"), lp(0, px(48), 1));
-        bottomPanel.addView(pills);
-        bottomPanel.addView(spacer(1, 10));
+                        "com.syu.radio", "com.fyt.radio"}, "radio"),
+                lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        pills.addView(spacer(10, 1));
+        pills.addView(iconLabelPill(R.drawable.ic_apps, "Apps", true, new View.OnClickListener() {
+            @Override public void onClick(View v) { showDrawer(); }
+        }), lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f));
+        bottomPanel.addView(pills, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 44));
+        bottomPanel.addView(spacer(1, 8));
 
         LinearLayout controls = row();
         controls.setGravity(Gravity.CENTER_VERTICAL);
@@ -616,7 +619,7 @@ public class MainActivity extends Activity {
         controls.addView(spacer(8, 1));
         controls.addView(volumeBtn(R.drawable.ic_volume_up, 1));
         controls.addView(spacer(14, 1));
-        controls.addView(buildMusicPill(), lp(0, px(60), 1));
+        controls.addView(buildMusicPill(), lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         controls.addView(spacer(14, 1));
         controls.addView(playerBtn(R.drawable.ic_prev, KeyEvent.KEYCODE_MEDIA_PREVIOUS));
         controls.addView(spacer(8, 1));
@@ -624,19 +627,19 @@ public class MainActivity extends Activity {
         controls.addView(spacer(8, 1));
         controls.addView(playerBtn(R.drawable.ic_next, KeyEvent.KEYCODE_MEDIA_NEXT));
         controls.addView(spacer(14, 1));
-        controls.addView(squareBtn(R.drawable.ic_plug, new View.OnClickListener() {
+        controls.addView(iconLabelPill(R.drawable.ic_bluetooth, "Bluetooth", false, new View.OnClickListener() {
+            @Override public void onClick(View v) { openBluetoothSettings(); }
+        }), new LinearLayout.LayoutParams(px(130), ViewGroup.LayoutParams.MATCH_PARENT));
+        controls.addView(spacer(8, 1));
+        controls.addView(iconLabelPill(R.drawable.ic_plug, "OBD2", false, new View.OnClickListener() {
             @Override public void onClick(View v) { showObd(); }
-        }));
+        }), new LinearLayout.LayoutParams(px(104), ViewGroup.LayoutParams.MATCH_PARENT));
         controls.addView(spacer(8, 1));
-        controls.addView(squareBtn(R.drawable.ic_apps, new View.OnClickListener() {
-            @Override public void onClick(View v) { showDrawer(); }
-        }));
-        controls.addView(spacer(8, 1));
-        controls.addView(squareBtn(R.drawable.ic_gear, new View.OnClickListener() {
+        controls.addView(iconLabelPill(R.drawable.ic_gear, "Config", false, new View.OnClickListener() {
             @Override public void onClick(View v) { showSettings(); }
-        }));
-        bottomPanel.addView(controls);
-        place(frame, bottomPanel, 0, 602, 1280, 118);
+        }), new LinearLayout.LayoutParams(px(112), ViewGroup.LayoutParams.MATCH_PARENT));
+        bottomPanel.addView(controls, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 52));
+        place(frame, bottomPanel, 0, 600, 1280, 120);
 
 
         return frame;
@@ -748,21 +751,20 @@ public class MainActivity extends Activity {
     private View buildMusicPill() {
         LinearLayout pill = row();
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(px(12), px(8), px(8), px(8));
-        pill.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 16));
-        pill.setElevation(px(2));
+        pill.setPadding(px(12), px(4), px(12), px(4));
+        pill.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 14));
 
         musicIconIv = new ImageView(this);
         musicIconIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        pill.addView(musicIconIv, new LinearLayout.LayoutParams(px(46), px(46)));
+        pill.addView(musicIconIv, new LinearLayout.LayoutParams(px(36), px(36)));
         pill.addView(spacer(10, 1));
 
         LinearLayout texts = col();
-        musicTitleTv = tv("Nada tocando", 17, onSurfaceColor(), true);
+        musicTitleTv = tv("Nada tocando", 15, onSurfaceColor(), true);
         musicTitleTv.setSingleLine(true);
         musicTitleTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(musicTitleTv);
-        musicArtistTv = tv("Música", 13, mutedColor(), false);
+        musicArtistTv = tv("Música", 12, mutedColor(), false);
         musicArtistTv.setSingleLine(true);
         musicArtistTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(musicArtistTv);
@@ -784,11 +786,13 @@ public class MainActivity extends Activity {
         if (icon == null) icon = getPackageManager().getDefaultActivityIcon();
         ImageView iv = new ImageView(this);
         iv.setImageDrawable(icon);
-        pill.addView(iv, new LinearLayout.LayoutParams(px(28), px(28)));
-        TextView lt = tv(label.toUpperCase(Locale.ROOT), 16, onSurfaceColor(), true);
-        lt.setPadding(px(9), 0, 0, 0);
+        pill.addView(iv, new LinearLayout.LayoutParams(px(24), px(24)));
+        TextView lt = tv(label.toUpperCase(Locale.ROOT), 14, onSurfaceColor(), true);
+        lt.setPadding(px(8), 0, 0, 0);
         lt.setSingleLine(true);
+        lt.setEllipsize(android.text.TextUtils.TruncateAt.END);
         pill.addView(lt);
+        pill.setPadding(px(10), 0, px(10), 0);
         pill.setClickable(true);
         pill.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { launchPackageOrSearch(packages, searchTerm); }
@@ -796,15 +800,41 @@ public class MainActivity extends Activity {
         return pill;
     }
 
+    private void openBluetoothSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+            return;
+        } catch (Exception ignored) { }
+        if (!launchBySearch(new String[]{"bluetooth"})) {
+            toast("Bluetooth não encontrado");
+        }
+    }
+
+    private View iconLabelPill(int iconRes, String label, boolean uppercase, View.OnClickListener listener) {
+        LinearLayout btn = row();
+        btn.setGravity(Gravity.CENTER);
+        btn.setPadding(px(12), 0, px(12), 0);
+        btn.setBackground(cardBg(withAlpha(secondaryColor(), lightTheme() ? 26 : 44),
+                withAlpha(secondaryColor(), 90), 14));
+        btn.addView(iconView(iconRes, primaryColor(), 22));
+        TextView lt = tv(uppercase ? label.toUpperCase(Locale.ROOT) : label, 14, onSurfaceColor(), true);
+        lt.setPadding(px(8), 0, 0, 0);
+        lt.setSingleLine(true);
+        btn.addView(lt);
+        btn.setClickable(true);
+        btn.setOnClickListener(listener);
+        return btn;
+    }
+
     private View squareBtn(int iconRes, View.OnClickListener listener) {
         LinearLayout btn = row();
         btn.setGravity(Gravity.CENTER);
         btn.setBackground(cardBg(withAlpha(secondaryColor(), lightTheme() ? 26 : 44),
                 withAlpha(secondaryColor(), 90), 14));
-        btn.addView(iconView(iconRes, primaryColor(), 27));
+        btn.addView(iconView(iconRes, primaryColor(), 24));
         btn.setClickable(true);
         btn.setOnClickListener(listener);
-        btn.setLayoutParams(new LinearLayout.LayoutParams(px(60), px(60)));
+        btn.setLayoutParams(new LinearLayout.LayoutParams(px(54), ViewGroup.LayoutParams.MATCH_PARENT));
         return btn;
     }
 
@@ -950,24 +980,27 @@ public class MainActivity extends Activity {
             // Trilha 0..8 (210° de varredura, de 195° a -15°)
             paint.setColor(lightTheme() ? Color.argb(115, 204, 195, 215) : Color.argb(64, 149, 141, 161));
             canvas.drawArc(arc, 165, 210, false, paint);
-            // Faixa 6..8 translúcida fixa
-            paint.setColor(withAlpha(secondaryColor(), 56));
+            // Vermelho calibrado pro conta-giros (sempre vermelho, sem estourar)
+            int rpmRedStart = lightTheme() ? Color.rgb(184, 41, 61) : Color.rgb(207, 58, 78);
+            int rpmRedEnd = lightTheme() ? Color.rgb(220, 76, 88) : Color.rgb(232, 100, 110);
+            // Faixa 6..8 (redline) translúcida fixa em vermelho suave
+            paint.setColor(lightTheme() ? Color.argb(82, 200, 48, 60) : Color.argb(96, 224, 72, 84));
             canvas.drawArc(arc, 165 + 210f * 6 / 8, 210f * 2 / 8, false, paint);
             // Arco ativo 0 -> rpm/1000
             double rpmK = Math.max(0, Math.min(8, tel.rpm / 1000.0));
             if (rpmK > 0.02) {
                 paint.setShader(new LinearGradient(cx - radius, cy, cx + radius, cy - radius,
-                        primaryColor(), secondaryColor(), Shader.TileMode.CLAMP));
+                        rpmRedStart, rpmRedEnd, Shader.TileMode.CLAMP));
                 canvas.drawArc(arc, 165, (float) (210 * rpmK / 8), false, paint);
                 paint.setShader(null);
             }
             // Números 0..8
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(onSurfaceColor());
             paint.setTextSize(px(21));
             paint.setTypeface(displayTypeface(true));
             paint.setTextAlign(Paint.Align.CENTER);
             for (int i = 0; i <= 8; i++) {
+                paint.setColor(i >= 6 ? rpmRedStart : onSurfaceColor());
                 double angle = Math.toRadians(165 + 210.0 * i / 8);
                 float nx = cx + (float) Math.cos(angle) * (radius - px(38));
                 float ny = cy + (float) Math.sin(angle) * (radius - px(38)) + px(7);
@@ -998,11 +1031,6 @@ public class MainActivity extends Activity {
             canvas.drawRoundRect(badgeRect, px(15), px(15), paint);
             paint.setColor(primaryColor());
             canvas.drawText(badge, cx, badgeRect.centerY() + px(5), paint);
-
-            paint.setTextSize(px(13));
-            paint.setColor(mutedColor());
-            String status = tel.demo ? "● MODO DEMO" : (tel.connected ? "● OBD2 ATIVO" : "○ OBD2 DESCONECTADO");
-            canvas.drawText(status, cx, badgeRect.bottom + px(24), paint);
         }
     }
 
@@ -1688,7 +1716,8 @@ public class MainActivity extends Activity {
                     : "-- km/L");
             homeTripTv.setText(fmt(trip.distanceKm, 1) + " km");
             homeCostTv.setText(trip.avgKml() > 0 ? "R$ " + fmt(fuelPrice() / trip.avgKml(), 2) : "--");
-            homeObdTagTv.setText(tel.demo ? "Demo" : (tel.connected ? "Ativo" : "—"));
+            homeObdTagTv.setText(tel.demo ? "● Modo demo"
+                    : (tel.connected ? "● OBD2 conectado" : "○ OBD2 desconectado"));
             homeObdTagTv.setTextColor(live ? successColor() : mutedColor());
             homeIndicatorsTv.setText((live ? "● OBD2" : "○ OBD2")
                     + (Double.isNaN(tel.fuelLevel) ? "" : "   ⛽ " + fmt(tel.fuelLevel, 0) + "%"));

@@ -34,8 +34,8 @@ então: **mantenha este arquivo e o README atualizados** quando algo mudar
   STATUS DO VEÍCULO (4 sub-cards com barra e fallback de PID) + pod
   COMBUSTÍVEL à direita, faixa viagem/custo-km e **barra inferior em
   duas fileiras** (v1.0.2, substituiu o dock curvado): pills dos 4 apps
-  recentes + Rádio em cima; volume −/mudo/+ (STREAM_MUSIC), pill de
-  música, anterior/play/próxima grandes e OBD2/Apps/Config embaixo.
+  recentes + Rádio + Apps em cima; volume −/mudo/+ (STREAM_MUSIC), pill de
+  música, anterior/play/próxima e botões com label Bluetooth/OBD2/Config embaixo.
   Recentes: UsageStats se autorizado (Configurações → Dock), senão
   histórico do próprio launcher (`recent_apps`); atualiza ao voltar pra
   home. Layout absoluto em coordenadas 1280×720

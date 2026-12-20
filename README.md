@@ -17,9 +17,9 @@ apps), gerados por `docs/generate_previews.py`.
 - **Home cockpit 1280×720**: barra superior com relógio, temperatura do
   clima, data curta, assinatura do carro, indicadores OBD2/tanque e pílula
   **Claro/Escuro** (alterna tema + brilho diurno/noturno juntos).
-- **Conta-giros em arco 0–8** com varredura na cor de destaque
-  `0 → rpm/1000`, faixa 6–8 translúcida, velocidade central, badge
-  `EC5 · ETANOL/GASOLINA` e status OBD2, abraçando o **modelo 3D do 208**
+- **Conta-giros em arco 0–8** com varredura e faixa redline 6–8 sempre
+  em vermelho calibrado (`0 → rpm/1000`), velocidade central e badge
+  `EC5 · ETANOL/GASOLINA`, abraçando o **modelo 3D do 208**
   recortado com fundo transparente (sem gradiente ou anel luminoso de
   fundo, pra não misturar com a cor de destaque). A carroceria é
   repintada em tempo real na **cor do carro** escolhida em Configurações
@@ -34,10 +34,10 @@ apps), gerados por `docs/generate_previews.py`.
 - **Faixa acima da barra inferior**: viagem (km) e custo/km.
 - **Barra inferior em duas fileiras** (desde a v1.0.2, no lugar do dock
   curvado): em cima, pills largas com ícone + nome dos **4 apps usados
-  mais recentemente** + Rádio; embaixo, botões quadrados de **volume
+  mais recentemente** + Rádio + **Apps**; embaixo, botões de **volume
   −/mudo/+** (volume de mídia do sistema), a pill de **música tocando**,
-  botões grandes de **anterior/play-pause/próxima** e atalhos OBD2, Apps
-  e Config. Apps sempre com o **ícone padrão do próprio app** (resolvido
+  botões de **anterior/play-pause/próxima** e atalhos com label
+  **Bluetooth**, **OBD2** e **Config**. Apps sempre com o **ícone padrão do próprio app** (resolvido
   por pacote ou pelo nome); os recentes vêm do histórico de uso do
   sistema quando autorizado (Configurações → Dock), senão do histórico
   do próprio launcher.
