@@ -1,0 +1,36 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "br.gabriel.p208launcher"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "br.gabriel.p208launcher"
+        minSdk 26
+        targetSdk 34
+        versionCode 17
+        versionName "1.0.2"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+    }
+}
+
+// Sem dependências externas de propósito: só o framework Android,
+// pra rodar leve numa central chinesa 4 GB/64 GB e compilar em qualquer lugar.
+dependencies {
+}
