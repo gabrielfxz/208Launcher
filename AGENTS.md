@@ -15,8 +15,17 @@ então: **mantenha este arquivo e o README atualizados** quando algo mudar
 
 ## Estado atual (2026-12-20)
 
-- **v1.1.0** compilada e assinada (chave debug), **ainda não testada na
-  central real**. Novidades v1.1.0 (plano em `docs/plano-melhorias-v1.1.md`):
+- **v1.2.0** compilada e assinada (chave debug), **ainda não testada na
+  central real**. Novidades v1.2.0 (`docs/plano-melhorias-v1.2.md`):
+  scroll horizontal na barra de ações OBD2 + scroll interno nos cards
+  Viagem/Motor, ripple em `chipButton`/`settingRow`, GPS iniciado em
+  runtime após permissão, marcador visual nas pills fixadas do dock,
+  gaveta de apps com busca rápida e ocultar/exibir apps (`hidden_apps`),
+  Shift Light EC5 (Eco 2.800 / Esportivo 5.800 rpm), alerta de limite de
+  velocidade (60–120 km/h) no cockpit e Modo Rodovia, comparador real
+  Etanol vs Gasolina (`TripStore.fuelAdvice`), lembretes de manutenção
+  por km (`MaintenanceStore`) e backup/restauração JSON via SAF.
+  Novidades v1.1.0 (`docs/plano-melhorias-v1.1.md`):
   ripple nos botões/cards, Play/Pause dinâmico com barra de progresso,
   zero emojis na barra superior (`ic_fuel`, `ic_sun`, `ic_moon`), versão
   dinâmica em Sobre, remoção de código/assets mortos, reconexão OBD2 com
@@ -43,7 +52,7 @@ então: **mantenha este arquivo e o README atualizados** quando algo mudar
   STATUS DO VEÍCULO (4 sub-cards com barra e fallback de PID) + pod
   COMBUSTÍVEL à direita, faixa viagem/custo-km e **barra inferior em
   duas fileiras** (v1.0.2, substituiu o dock curvado): pills dos 4 apps
-  recentes + Rádio + Apps em cima; volume −/mudo/+ (STREAM_MUSIC), pill de
+  recentes + Música (app padrão `CATEGORY_APP_MUSIC`) + Apps em cima; volume −/mudo/+ (STREAM_MUSIC), pill de
   música, anterior/play/próxima e botões com label Bluetooth/OBD2/Config embaixo.
   Recentes: UsageStats se autorizado (Configurações → Dock), senão
   histórico do próprio launcher (`recent_apps`); atualiza ao voltar pra

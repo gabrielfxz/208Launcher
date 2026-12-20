@@ -44,7 +44,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -55,6 +57,7 @@ import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridView;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -153,6 +156,8 @@ public class MainActivity extends Activity {
     private final TextView[] obdEngineValueTvs = new TextView[11];
     private GraphView graphView;
     private GridView drawerGrid;
+    private String drawerQuery = "";
+    private boolean showHiddenApps = false;
     private FrameLayout highwayOverlay;
     private TextView highwaySpeedTv, highwayUnitTv, highwayClockTv;
 
@@ -174,6 +179,8 @@ public class MainActivity extends Activity {
     private static final int REQ_BT = 42;
     private static final int REQ_PHOTO = 1001;
     private static final int REQ_LOCATION = 43;
+    private static final int REQ_BACKUP_EXPORT = 1002;
+    private static final int REQ_BACKUP_IMPORT = 1003;
 
     // ---------- ciclo de vida ----------
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -402,7 +409,7 @@ public class MainActivity extends Activity {
         TextView b = tv(label, 17, onSurfaceColor(), true);
         b.setGravity(Gravity.CENTER);
         b.setPadding(px(18), px(12), px(18), px(12));
-        b.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 999));
+        b.setBackground(rippleBg(surfaceColor(), outlineVariantColor(), 999));
         b.setElevation(px(2));
         b.setOnClickListener(click);
         b.setClickable(true);
@@ -655,10 +662,7 @@ public class MainActivity extends Activity {
                     lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
             pills.addView(spacer(10, 1));
         }
-        pills.addView(appPill("Rádio",
-                new String[]{"com.android.fmradio", "com.mediatek.fmradio",
-                        "com.syu.radio", "com.fyt.radio"}, "radio"),
-                lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        pills.addView(musicShortcutPill(), lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         pills.addView(spacer(10, 1));
         pills.addView(iconLabelPill(R.drawable.ic_apps, "Apps", true, new View.OnClickListener() {
             @Override public void onClick(View v) { showDrawer(); }
@@ -844,17 +848,28 @@ public class MainActivity extends Activity {
         return pill;
     }
 
+    private boolean isPinnedApp(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        for (String p : prefs.getString("pinned_apps", "").split(",")) {
+            if (pkg.equals(p)) return true;
+        }
+        return false;
+    }
+
     private View appPill(final String label, final String[] packages, final String searchTerm) {
+        boolean pinned = packages != null && packages.length == 1
+                && !"radio".equals(searchTerm) && isPinnedApp(packages[0]);
         LinearLayout pill = row();
         pill.setGravity(Gravity.CENTER);
-        pill.setBackground(rippleBg(withAlpha(secondaryColor(), lightTheme() ? 26 : 44),
-                withAlpha(secondaryColor(), 90), 14));
+        pill.setBackground(rippleBg(
+                withAlpha(secondaryColor(), lightTheme() ? (pinned ? 42 : 26) : (pinned ? 64 : 44)),
+                pinned ? withAlpha(primaryColor(), 190) : withAlpha(secondaryColor(), 90), 14));
         Drawable icon = resolveAppIcon(packages, searchTerm);
         if (icon == null) icon = getPackageManager().getDefaultActivityIcon();
         ImageView iv = new ImageView(this);
         iv.setImageDrawable(icon);
         pill.addView(iv, new LinearLayout.LayoutParams(px(24), px(24)));
-        TextView lt = tv(label.toUpperCase(Locale.ROOT), 14, onSurfaceColor(), true);
+        TextView lt = tv((pinned ? "• " : "") + label.toUpperCase(Locale.ROOT), 14, onSurfaceColor(), true);
         lt.setPadding(px(8), 0, 0, 0);
         lt.setSingleLine(true);
         lt.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -873,6 +888,67 @@ public class MainActivity extends Activity {
             });
         }
         return pill;
+    }
+
+    private View musicShortcutPill() {
+        LinearLayout pill = row();
+        pill.setGravity(Gravity.CENTER);
+        pill.setPadding(px(10), 0, px(10), 0);
+        pill.setBackground(rippleBg(withAlpha(secondaryColor(), lightTheme() ? 26 : 44),
+                withAlpha(secondaryColor(), 90), 14));
+        Drawable icon = resolveDefaultMusicIcon();
+        if (icon == null) icon = getPackageManager().getDefaultActivityIcon();
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(icon);
+        pill.addView(iv, new LinearLayout.LayoutParams(px(24), px(24)));
+        TextView lt = tv("MÚSICA", 14, onSurfaceColor(), true);
+        lt.setPadding(px(8), 0, 0, 0);
+        lt.setSingleLine(true);
+        lt.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        pill.addView(lt);
+        pill.setClickable(true);
+        pill.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openDefaultMusicApp(); }
+        });
+        return pill;
+    }
+
+    private Drawable resolveDefaultMusicIcon() {
+        try {
+            Intent intent = Intent.makeMainSelectorActivity(
+                    Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC);
+            ResolveInfo ri = getPackageManager().resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY);
+            if (ri != null && ri.activityInfo != null && !getPackageName().equals(ri.activityInfo.packageName)) {
+                return ri.loadIcon(getPackageManager());
+            }
+        } catch (Exception ignored) { }
+        return resolveAppIcon(new String[]{
+                "com.android.car.media", "com.google.android.apps.youtube.music",
+                "com.spotify.music", "com.android.music", "com.syu.music", "com.fyt.music"
+        }, "music");
+    }
+
+    private void openDefaultMusicApp() {
+        try {
+            Intent intent = Intent.makeMainSelectorActivity(
+                    Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ResolveInfo ri = getPackageManager().resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY);
+            if (ri != null && ri.activityInfo != null && !getPackageName().equals(ri.activityInfo.packageName)) {
+                startActivity(intent);
+                recordLaunch(ri.activityInfo.packageName);
+                return;
+            }
+        } catch (Exception ignored) { }
+        String pkg = MediaListenerService.packageName;
+        if (pkg != null) {
+            Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (i != null) { startActivity(i); recordLaunch(pkg); return; }
+        }
+        launchPackageOrSearch(new String[]{
+                "com.android.car.media", "com.google.android.apps.youtube.music",
+                "com.spotify.music", "com.android.music", "com.syu.music", "com.fyt.music"
+        }, "music");
     }
 
     private void openBluetoothSettings() {
@@ -1105,13 +1181,29 @@ public class MainActivity extends Activity {
             boolean gpsActive = !live && !Double.isNaN(gpsSpeedKmh)
                     && (SystemClock.elapsedRealtime() - gpsSpeedMs) < 10000;
             double shownSpeed = live ? tel.speed : (gpsActive ? gpsSpeedKmh : 0);
-            paint.setColor(onSurfaceColor());
+            int speedLimit = prefs.getInt("speed_limit_kmh", 0);
+            boolean overSpeed = speedLimit > 0 && (live || gpsActive) && shownSpeed > speedLimit;
+            // Shift Light (EC5 manual): 0=off, 1=eco 2800rpm, 2=sport 5800rpm
+            int shiftMode = prefs.getInt("shift_light_mode", 0);
+            if (live && shiftMode > 0) {
+                int shiftRpm = shiftMode == 1 ? 2800 : 5800;
+                if (tel.rpm >= shiftRpm) {
+                    paint.setColor(shiftMode == 1 ? successColor() : Color.rgb(210, 48, 60));
+                    paint.setTextSize(px(13));
+                    paint.setTypeface(bodyTypeface(true));
+                    canvas.drawText("▲ MARCHA", cx, cy - radius * 0.72f, paint);
+                }
+            }
+            paint.setColor(overSpeed ? Color.rgb(210, 48, 60) : onSurfaceColor());
             paint.setTextSize(px(76));
             paint.setTypeface(displayTypeface(true));
             canvas.drawText((live || gpsActive) ? fmt(shownSpeed, 0) : "0", cx, cy - radius * 0.16f, paint);
             paint.setTextSize(px(19));
-            paint.setColor(mutedColor());
-            canvas.drawText(gpsActive ? "km/h · GPS" : "km/h", cx, cy + radius * 0.02f, paint);
+            paint.setColor(overSpeed ? Color.rgb(210, 48, 60) : mutedColor());
+            String unitTxt = overSpeed
+                    ? "LIMITE " + speedLimit + " km/h"
+                    : (gpsActive ? "km/h · GPS" : "km/h");
+            canvas.drawText(unitTxt, cx, cy + radius * 0.02f, paint);
 
             String badge = engineName().split(" ")[0] + " · "
                     + (prefs.getBoolean("fuel_ethanol", true) ? "ETANOL" : "GASOLINA");
@@ -1393,13 +1485,72 @@ public class MainActivity extends Activity {
     }
 
     // ---------- gaveta de apps ----------
+    private boolean isHiddenApp(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        for (String p : prefs.getString("hidden_apps", "").split(",")) {
+            if (pkg.equals(p)) return true;
+        }
+        return false;
+    }
+
+    private void toggleHideApp(String pkg, String label) {
+        List<String> hidden = new ArrayList<String>();
+        for (String p : prefs.getString("hidden_apps", "").split(",")) {
+            if (!p.isEmpty() && !hidden.contains(p)) hidden.add(p);
+        }
+        if (hidden.contains(pkg)) {
+            hidden.remove(pkg);
+            toast("Exibindo novamente: " + label);
+        } else {
+            hidden.add(pkg);
+            toast("Ocultado da gaveta: " + label);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < hidden.size(); i++) {
+            if (i > 0) sb.append(",");
+            sb.append(hidden.get(i));
+        }
+        prefs.edit().putString("hidden_apps", sb.toString()).apply();
+        refreshDrawer();
+    }
+
     private View buildDrawer() {
         LinearLayout frame = col();
         frame.setBackgroundColor(bgColor());
         frame.setPadding(px(30), px(20), px(30), px(18));
 
-        frame.addView(screenHeader("208 LAUNCHER", "Aplicativos", null));
-        frame.addView(spacer(1, 16));
+        LinearLayout rightTools = row();
+        rightTools.setGravity(Gravity.CENTER_VERTICAL);
+        EditText search = new EditText(this);
+        search.setHint("Buscar app…");
+        search.setSingleLine(true);
+        search.setTextColor(onSurfaceColor());
+        search.setHintTextColor(mutedColor());
+        search.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16 * u);
+        search.setPadding(px(16), px(8), px(16), px(8));
+        search.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 999));
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                drawerQuery = s == null ? "" : s.toString().trim().toLowerCase(Locale.ROOT);
+                refreshDrawer();
+            }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+        rightTools.addView(search, new LinearLayout.LayoutParams(px(240), px(44)));
+        rightTools.addView(spacer(10, 1));
+        final TextView hiddenBtn = chipButton(showHiddenApps ? "Ver normais" : "Ocultos", null);
+        hiddenBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                showHiddenApps = !showHiddenApps;
+                hiddenBtn.setText(showHiddenApps ? "Ver normais" : "Ocultos");
+                refreshDrawer();
+            }
+        });
+        rightTools.addView(hiddenBtn);
+
+        frame.addView(screenHeader("208 LAUNCHER", "Aplicativos", rightTools));
+        frame.addView(spacer(1, 14));
 
         drawerGrid = new GridView(this);
         drawerGrid.setNumColumns(6);
@@ -1410,7 +1561,19 @@ public class MainActivity extends Activity {
     }
 
     private void refreshDrawer() {
-        final List<ResolveInfo> apps = launcherApps();
+        List<ResolveInfo> all = launcherApps();
+        final List<ResolveInfo> apps = new ArrayList<ResolveInfo>();
+        for (ResolveInfo ri : all) {
+            String pkg = ri.activityInfo.packageName;
+            boolean hid = isHiddenApp(pkg);
+            if (!showHiddenApps && hid) continue;
+            if (showHiddenApps && !hid) continue;
+            if (!drawerQuery.isEmpty()) {
+                String lbl = ri.loadLabel(getPackageManager()).toString().toLowerCase(Locale.ROOT);
+                if (!lbl.contains(drawerQuery) && !pkg.toLowerCase(Locale.ROOT).contains(drawerQuery)) continue;
+            }
+            apps.add(ri);
+        }
         drawerGrid.setAdapter(new BaseAdapter() {
             @Override public int getCount() { return apps.size(); }
             @Override public Object getItem(int i) { return apps.get(i); }
@@ -1420,13 +1583,13 @@ public class MainActivity extends Activity {
                 LinearLayout item = col();
                 item.setGravity(Gravity.CENTER);
                 item.setPadding(px(6), px(14), px(6), px(12));
-                item.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 20));
+                item.setBackground(rippleBg(surfaceColor(), outlineVariantColor(), 20));
                 item.setElevation(px(2));
                 ImageView iv = new ImageView(MainActivity.this);
                 iv.setImageDrawable(ri.loadIcon(getPackageManager()));
                 item.addView(iv, new LinearLayout.LayoutParams(px(58), px(58)));
-                TextView lt = tv(ri.loadLabel(getPackageManager()).toString(), 14,
-                        onSurfaceColor(), true);
+                final String label = ri.loadLabel(getPackageManager()).toString();
+                TextView lt = tv(label, 14, onSurfaceColor(), true);
                 lt.setGravity(Gravity.CENTER);
                 lt.setMaxLines(1);
                 lt.setPadding(0, px(5), 0, 0);
@@ -1439,6 +1602,12 @@ public class MainActivity extends Activity {
                         intent.setComponent(new ComponentName(pkg, cls));
                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         try { startActivity(intent); recordLaunch(pkg); } catch (Exception e) { toast("Não abriu o app"); }
+                    }
+                });
+                item.setOnLongClickListener(new View.OnLongClickListener() {
+                    @Override public boolean onLongClick(View v) {
+                        toggleHideApp(pkg, label);
+                        return true;
                     }
                 });
                 return item;
@@ -1502,6 +1671,8 @@ public class MainActivity extends Activity {
         frame.addView(screenHeader("COMPUTADOR DE BORDO · OBD2", "Consumo e motor", obdStatusTv));
         frame.addView(spacer(1, 14));
 
+        HorizontalScrollView actionsScroll = new HorizontalScrollView(this);
+        actionsScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout actions = row();
         actions.addView(chipButton("Conectar OBD2", new View.OnClickListener() {
             @Override public void onClick(View v) { pickObdDevice(); }
@@ -1536,13 +1707,22 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { showTripHistory(); }
         }));
         actions.addView(spacer(10, 1));
+        actions.addView(chipButton("Etanol × Gas", new View.OnClickListener() {
+            @Override public void onClick(View v) { showFuelAdviceDialog(); }
+        }));
+        actions.addView(spacer(10, 1));
+        actions.addView(chipButton("Manutenção", new View.OnClickListener() {
+            @Override public void onClick(View v) { showMaintenanceDialog(); }
+        }));
+        actions.addView(spacer(10, 1));
         actions.addView(chipButton("Ler falhas", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (tel.connected) { wantDtc = true; toast("Lendo falhas…"); }
                 else toast("Conecte o OBD2 primeiro");
             }
         }));
-        frame.addView(actions);
+        actionsScroll.addView(actions);
+        frame.addView(actionsScroll);
         frame.addView(spacer(1, 14));
 
         LinearLayout cards = row();
@@ -1578,11 +1758,16 @@ public class MainActivity extends Activity {
         trow.addView(obdTripAvgTv);
         trow.addView(tu);
         trip.addView(trow);
+        ScrollView tripScroll = new ScrollView(this);
+        tripScroll.setVerticalScrollBarEnabled(false);
+        LinearLayout tripMetrics = col();
         String[] tripLabels = {"Distância", "Combustível", "Tempo", "Vel. média",
                 "Custo/km*", "Autonomia est.", "Desde abastec."};
         for (int i = 0; i < tripLabels.length; i++) {
-            trip.addView(metricRow(tripLabels[i], obdTripValueTvs, i, i < tripLabels.length - 1));
+            tripMetrics.addView(metricRow(tripLabels[i], obdTripValueTvs, i, i < tripLabels.length - 1));
         }
+        tripScroll.addView(tripMetrics);
+        trip.addView(tripScroll, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         cards.addView(trip, lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         cards.addView(spacer(14, 1));
 
@@ -1591,11 +1776,16 @@ public class MainActivity extends Activity {
         engineTitleTv = sectionLabel("MOTOR · " + engineName());
         engine.addView(engineTitleTv);
         engine.addView(homeDivider());
+        ScrollView engScroll = new ScrollView(this);
+        engScroll.setVerticalScrollBarEnabled(false);
+        LinearLayout engMetrics = col();
         String[] engineLabels = {"Rotação", "Temperatura", "Admissão", "Carga", "MAP",
                 "Óleo", "Ambiente", "Avanço", "Trim curto/longo", "Bateria", "Tanque"};
         for (int i = 0; i < engineLabels.length; i++) {
-            engine.addView(metricRow(engineLabels[i], obdEngineValueTvs, i, i < engineLabels.length - 1));
+            engMetrics.addView(metricRow(engineLabels[i], obdEngineValueTvs, i, i < engineLabels.length - 1));
         }
+        engScroll.addView(engMetrics);
+        engine.addView(engScroll, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         cards.addView(engine, lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         frame.addView(cards, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
@@ -1802,8 +1992,12 @@ public class MainActivity extends Activity {
             boolean gpsActive = !live && !Double.isNaN(gpsSpeedKmh)
                     && (SystemClock.elapsedRealtime() - gpsSpeedMs) < 10000;
             double sp = live ? tel.speed : (gpsActive ? gpsSpeedKmh : 0);
+            int limit = prefs.getInt("speed_limit_kmh", 0);
+            boolean over = limit > 0 && (live || gpsActive) && sp > limit;
             highwaySpeedTv.setText((live || gpsActive) ? fmt(sp, 0) : "0");
-            highwayUnitTv.setText(gpsActive ? "km/h · GPS" : "km/h");
+            highwaySpeedTv.setTextColor(over ? Color.rgb(232, 82, 92) : Color.argb(230, 232, 240, 255));
+            highwayUnitTv.setText(over ? "LIMITE " + limit + " km/h" : (gpsActive ? "km/h · GPS" : "km/h"));
+            highwayUnitTv.setTextColor(over ? Color.rgb(232, 82, 92) : Color.argb(140, 204, 195, 215));
             if (clockTv != null) highwayClockTv.setText(clockTv.getText());
         }
         if (obdEngineValueTvs[0] != null) {
@@ -1860,6 +2054,10 @@ public class MainActivity extends Activity {
         }
         if (!Double.isNaN(tel.milDistance) && tel.milDistance > 0 && alertMsg == null) {
             alertMsg = "INJEÇÃO (MIL)";
+        }
+        if (alertMsg == null) {
+            String maintAlert = MaintenanceStore.urgentAlert(prefs);
+            if (maintAlert != null) alertMsg = maintAlert;
         }
         if (homeIndicatorsTv != null) {
             if (alertMsg != null) {
@@ -2065,8 +2263,10 @@ public class MainActivity extends Activity {
         } else if (code == REQ_LOCATION) {
             boolean granted = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
             prefs.edit().putBoolean("weather_use_gps", granted).apply();
-            if (granted) fetchWeather(true);
-            else toast("Sem permissão de localização; usando a cidade configurada");
+            if (granted) {
+                startGpsSpeed();
+                fetchWeather(true);
+            } else toast("Sem permissão de localização; usando a cidade configurada");
             if (settingsView.getVisibility() == View.VISIBLE) showSettings();
         }
     }
@@ -2371,8 +2571,10 @@ public class MainActivity extends Activity {
                 computeConsumption();
                 long now = SystemClock.elapsedRealtime();
                 long dt = now - lastIntegrateMs;
+                double prevKm = realTrip.distanceKm;
                 integrate(realTrip, dt);
                 integrate(refuelTrip, dt);
+                MaintenanceStore.addOdometerKm(prefs, realTrip.distanceKm - prevKm);
                 lastIntegrateMs = now;
                 tel.lastUpdateMs = now;
                 pushGraph();
@@ -2750,11 +2952,49 @@ public class MainActivity extends Activity {
                     }
                 }));
 
+        // --- Direção & Manutenção ---
+        list.addView(settingsSection("DIREÇÃO & MANUTENÇÃO"));
+        int shiftMode = prefs.getInt("shift_light_mode", 0);
+        String shiftLabel = shiftMode == 1 ? "Eco (2.800 rpm)"
+                : (shiftMode == 2 ? "Esportivo (5.800 rpm)" : "Desligado");
+        list.addView(settingRow("Shift Light (troca de marcha)", shiftLabel,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        int next = (prefs.getInt("shift_light_mode", 0) + 1) % 3;
+                        prefs.edit().putInt("shift_light_mode", next).apply();
+                        showSettings();
+                    }
+                }));
+        int speedLimit = prefs.getInt("speed_limit_kmh", 0);
+        list.addView(settingRow("Alerta de velocidade",
+                speedLimit > 0 ? speedLimit + " km/h" : "Desligado",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickSpeedLimit(); }
+                }));
+        list.addView(settingRow("Etanol vs Gasolina", "Comparar custo/km real",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { showFuelAdviceDialog(); }
+                }));
+        String maintUrgent = MaintenanceStore.urgentAlert(prefs);
+        list.addView(settingRow("Lembretes de manutenção",
+                maintUrgent != null ? maintUrgent : "Óleo, filtros, correia, freios",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { showMaintenanceDialog(); }
+                }));
+
         // --- Sistema ---
         list.addView(settingsSection("SISTEMA"));
         list.addView(settingRow("Zerar viagem", fmt(realTrip.distanceKm, 1) + " km acumulados",
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { confirmResetTrip(); }
+                }));
+        list.addView(settingRow("Exportar backup (JSON)", "Salvar configurações e histórico",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { startExportBackup(); }
+                }));
+        list.addView(settingRow("Restaurar backup (JSON)", "Importar arquivo salvo",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { startImportBackup(); }
                 }));
         list.addView(settingRow("Configurações do Android", "Wi-Fi, Bluetooth, apps padrão…",
                 new View.OnClickListener() {
@@ -2781,7 +3021,7 @@ public class MainActivity extends Activity {
         LinearLayout rowView = row();
         rowView.setGravity(Gravity.CENTER_VERTICAL);
         rowView.setPadding(px(20), px(14), px(20), px(14));
-        rowView.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 16));
+        rowView.setBackground(rippleBg(surfaceColor(), outlineVariantColor(), 16));
         rowView.setElevation(px(2));
         rowView.setOnClickListener(click);
         rowView.setClickable(true);
@@ -2933,10 +3173,144 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void pickSpeedLimit() {
+        final int[] limits = {0, 60, 80, 100, 110, 120};
+        String[] labels = {"Desligado", "60 km/h", "80 km/h", "100 km/h", "110 km/h", "120 km/h"};
+        new AlertDialog.Builder(this)
+                .setTitle("Limite de alerta de velocidade")
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        prefs.edit().putInt("speed_limit_kmh", limits[which]).apply();
+                        showSettings();
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void showFuelAdviceDialog() {
+        double pEth = prefs.getFloat("price_ethanol", 4.25f);
+        double pGas = prefs.getFloat("price_gasoline", 6.42f);
+        new AlertDialog.Builder(this)
+                .setTitle("Etanol vs Gasolina")
+                .setMessage(TripStore.fuelAdvice(prefs, pEth, pGas))
+                .setPositiveButton("Fechar", null)
+                .show();
+    }
+
+    private void showMaintenanceDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Manutenção do 208")
+                .setMessage(MaintenanceStore.summaryText(prefs))
+                .setPositiveButton("Fechar", null)
+                .setNeutralButton("Editar hodômetro", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { editOdometerDialog(); }
+                })
+                .setNegativeButton("Marcar revisão feita", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { pickMaintenanceDone(); }
+                })
+                .show();
+    }
+
+    private void editOdometerDialog() {
+        final EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        long cur = Math.round(MaintenanceStore.currentOdometerKm(prefs));
+        if (cur > 0) input.setText(String.valueOf(cur));
+        input.setHint("Ex.: 98500");
+        new AlertDialog.Builder(this)
+                .setTitle("Hodômetro atual (km)")
+                .setView(input)
+                .setPositiveButton("Salvar", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        try {
+                            double km = Double.parseDouble(input.getText().toString().trim());
+                            MaintenanceStore.setOdometerKm(prefs, km);
+                            showMaintenanceDialog();
+                        } catch (Exception e) { toast("Número inválido"); }
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void pickMaintenanceDone() {
+        final List<MaintenanceStore.Item> items = MaintenanceStore.loadItems(prefs);
+        String[] names = new String[items.size()];
+        for (int i = 0; i < items.size(); i++) {
+            names[i] = items.get(i).name + " (+" + items.get(i).intervalKm + " km)";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Qual manutenção foi feita hoje?")
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        MaintenanceStore.markDone(prefs, items.get(which));
+                        toast("Próxima revisão agendada");
+                        showMaintenanceDialog();
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void startExportBackup() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("application/json");
+            intent.putExtra(Intent.EXTRA_TITLE, "208launcher-backup.json");
+            startActivityForResult(intent, REQ_BACKUP_EXPORT);
+        } catch (Exception e) {
+            toast("Não foi possível abrir o seletor de arquivos");
+        }
+    }
+
+    private void startImportBackup() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            startActivityForResult(intent, REQ_BACKUP_IMPORT);
+        } catch (Exception e) {
+            toast("Não foi possível abrir o seletor de arquivos");
+        }
+    }
+
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_PHOTO || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
+        if (requestCode == REQ_BACKUP_EXPORT) {
+            try {
+                OutputStream out = getContentResolver().openOutputStream(uri);
+                if (out == null) throw new IOException("sem escrita");
+                out.write(MaintenanceStore.exportPrefsJson(prefs).getBytes("UTF-8"));
+                out.close();
+                toast("Backup exportado com sucesso");
+            } catch (Exception e) {
+                toast("Erro ao exportar backup");
+            }
+            return;
+        }
+        if (requestCode == REQ_BACKUP_IMPORT) {
+            try {
+                InputStream in = getContentResolver().openInputStream(uri);
+                if (in == null) throw new IOException("sem leitura");
+                BufferedReader reader = new BufferedReader(new InputStreamReader(in, "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) sb.append(line).append("\n");
+                reader.close();
+                int count = MaintenanceStore.importPrefsJson(prefs, sb.toString());
+                loadTrip();
+                toast("Backup restaurado (" + count + " itens)");
+                recreate();
+            } catch (Exception e) {
+                toast("Arquivo de backup inválido");
+            }
+            return;
+        }
+        if (requestCode != REQ_PHOTO) return;
         new Thread(new Runnable() {
             @Override public void run() {
                 try {

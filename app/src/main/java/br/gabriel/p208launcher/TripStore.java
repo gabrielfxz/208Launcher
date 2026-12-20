@@ -101,4 +101,34 @@ final class TripStore {
     static void clearHistory(SharedPreferences prefs) {
         prefs.edit().remove("trip_history").apply();
     }
+
+    /**
+     * Compara Etanol vs Gasolina usando as médias reais salvas no histórico
+     * (quando existem viagens em ambos os combustíveis) ou a regra dos 70%.
+     */
+    static String fuelAdvice(SharedPreferences prefs, double priceEthanol, double priceGasoline) {
+        List<TripRecord> list = loadHistory(prefs);
+        double ethKm = 0, ethL = 0, gasKm = 0, gasL = 0;
+        for (TripRecord r : list) {
+            if (r.fuelL <= 0.05 || r.distanceKm < 1.0) continue;
+            if (r.ethanol) { ethKm += r.distanceKm; ethL += r.fuelL; }
+            else { gasKm += r.distanceKm; gasL += r.fuelL; }
+        }
+        Locale pt = Locale.forLanguageTag("pt-BR");
+        if (ethL > 0.5 && gasL > 0.5) {
+            double ethAvg = ethKm / ethL;
+            double gasAvg = gasKm / gasL;
+            double ethCost = priceEthanol / ethAvg;
+            double gasCost = priceGasoline / gasAvg;
+            String winner = ethCost <= gasCost ? "Etanol compensa" : "Gasolina compensa";
+            return String.format(pt,
+                    "%s (dados reais do seu 208)\nEtanol: %.1f km/L (R$ %.2f/km)\nGasolina: %.1f km/L (R$ %.2f/km)",
+                    winner, ethAvg, ethCost, gasAvg, gasCost);
+        }
+        double ratio = priceGasoline > 0 ? (priceEthanol / priceGasoline) * 100.0 : 0;
+        String winner = ratio <= 70.0 ? "Etanol compensa" : "Gasolina compensa";
+        return String.format(pt,
+                "%s (regra dos 70%% — rel. %.0f%%)\nEtanol R$ %.2f · Gasolina R$ %.2f\nSalve viagens em ambos para cálculo real.",
+                winner, ratio, priceEthanol, priceGasoline);
+    }
 }
