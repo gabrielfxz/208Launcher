@@ -9,10 +9,12 @@ import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -151,7 +153,9 @@ public class MainActivity extends Activity {
     private ImageView bgIv;
     private TextView clockTv, dateTv;
     private TextView obdStatusTv, obdInstantTv, obdInstantUnitTv, obdTripAvgTv;
-    private TextView obdStripTv, fuelBtnTv, calibTv;
+    private TextView obdStripTv, fuelBtnTv, calibTv, btTestTargetTv;
+    private BroadcastReceiver btDiscoveryReceiver, btPairingReceiver;
+    private final List<BluetoothDevice> discoveredBtDevices = new ArrayList<BluetoothDevice>();
     private final TextView[] obdTripValueTvs = new TextView[7];
     private final TextView[] obdEngineValueTvs = new TextView[11];
     private GraphView graphView;
@@ -234,6 +238,7 @@ public class MainActivity extends Activity {
         super.onDestroy();
         cancelObdReconnect();
         stopGpsSpeed();
+        unregisterBtReceivers();
         disconnectObd("OBD2 desconectado");
         ui.removeCallbacksAndMessages(null);
     }
@@ -1809,6 +1814,58 @@ public class MainActivity extends Activity {
         }));
         frame.addView(bottom);
 
+        frame.addView(spacer(1, 8));
+        LinearLayout btLab = col();
+        btLab.setPadding(px(14), px(8), px(14), px(8));
+        btLab.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 16));
+        btLab.setElevation(px(2));
+        LinearLayout btHeader = row();
+        btHeader.setGravity(Gravity.CENTER_VERTICAL);
+        btHeader.addView(sectionLabel("CONEXÃO DIRETA BLUETOOTH (BYPASS ESSGOO)"),
+                lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        btTestTargetTv = tv("", 13, mutedColor(), true);
+        btHeader.addView(btTestTargetTv);
+        btLab.addView(btHeader);
+        btLab.addView(spacer(1, 6));
+        HorizontalScrollView btScroll = new HorizontalScrollView(this);
+        btScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout btBtns = row();
+        btBtns.addView(chipButton("Buscar OBDII", new View.OnClickListener() {
+            @Override public void onClick(View v) { startObdDiscovery(); }
+        }));
+        btBtns.addView(spacer(8, 1));
+        btBtns.addView(chipButton("1. Inseguro UUID", new View.OnClickListener() {
+            @Override public void onClick(View v) { runBtMethod("spp_insecure"); }
+        }));
+        btBtns.addView(spacer(8, 1));
+        btBtns.addView(chipButton("2. Inseguro Ch1", new View.OnClickListener() {
+            @Override public void onClick(View v) { runBtMethod("spp_insecure_ch1"); }
+        }));
+        btBtns.addView(spacer(8, 1));
+        btBtns.addView(chipButton("3. Parear 1234", new View.OnClickListener() {
+            @Override public void onClick(View v) { forcePairWithPin("1234"); }
+        }));
+        btBtns.addView(spacer(8, 1));
+        btBtns.addView(chipButton("4. Parear 0000", new View.OnClickListener() {
+            @Override public void onClick(View v) { forcePairWithPin("0000"); }
+        }));
+        btBtns.addView(spacer(8, 1));
+        btBtns.addView(chipButton("5. SPP Ch1", new View.OnClickListener() {
+            @Override public void onClick(View v) { runBtMethod("spp_ch1"); }
+        }));
+        btBtns.addView(spacer(8, 1));
+        btBtns.addView(chipButton("6. BLE GATT", new View.OnClickListener() {
+            @Override public void onClick(View v) { runBtMethod("ble"); }
+        }));
+        btBtns.addView(spacer(8, 1));
+        btBtns.addView(chipButton("7. Tentar Todos", new View.OnClickListener() {
+            @Override public void onClick(View v) { tryAllBtMethods(); }
+        }));
+        btScroll.addView(btBtns);
+        btLab.addView(btScroll);
+        frame.addView(btLab);
+        updateBtTargetLabel();
+
         updateFuelButton();
         updateCalibrationLabel();
         return frame;
@@ -2380,6 +2437,294 @@ public class MainActivity extends Activity {
         refreshUi();
     }
 
+    // ---------- conexão direta Bluetooth / bypass ROM Essgoo ----------
+    private void unregisterBtReceivers() {
+        if (btDiscoveryReceiver != null) {
+            try { unregisterReceiver(btDiscoveryReceiver); } catch (Exception ignored) { }
+            btDiscoveryReceiver = null;
+        }
+        if (btPairingReceiver != null) {
+            try { unregisterReceiver(btPairingReceiver); } catch (Exception ignored) { }
+            btPairingReceiver = null;
+        }
+    }
+
+    private void updateBtTargetLabel() {
+        if (btTestTargetTv == null) return;
+        String mac = prefs.getString("obd_target_mac", prefs.getString("obd_mac", null));
+        String name = prefs.getString("obd_target_name", prefs.getString("obd_name", "OBDII"));
+        btTestTargetTv.setText(mac == null
+                ? "Alvo: toque em Buscar OBDII"
+                : "Alvo: " + name + " (" + mac + ")");
+    }
+
+    private String targetObdMac() {
+        return prefs.getString("obd_target_mac", prefs.getString("obd_mac", null));
+    }
+
+    private String targetObdName() {
+        return prefs.getString("obd_target_name", prefs.getString("obd_name", "OBDII"));
+    }
+
+    private boolean ensureBtDiscoveryPermission() {
+        if (!ensureBtPermission()) return false;
+        if (Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN,
+                    Manifest.permission.BLUETOOTH_CONNECT}, REQ_BT);
+            return false;
+        }
+        if (Build.VERSION.SDK_INT < 31
+                && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOCATION);
+            toast("Conceda localização para buscar dispositivos Bluetooth");
+            return false;
+        }
+        return true;
+    }
+
+    private void startObdDiscovery() {
+        if (!ensureBtDiscoveryPermission()) return;
+        final BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+        if (adapter == null) { toast("Central sem Bluetooth"); return; }
+        if (!adapter.isEnabled()) { toast("Ligue o Bluetooth da central primeiro"); return; }
+
+        discoveredBtDevices.clear();
+        try {
+            Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+            if (bonded != null) {
+                for (BluetoothDevice d : bonded) {
+                    addDiscoveredUnique(d);
+                }
+            }
+        } catch (SecurityException ignored) { }
+
+        if (btDiscoveryReceiver != null) {
+            try { unregisterReceiver(btDiscoveryReceiver); } catch (Exception ignored) { }
+        }
+        btDiscoveryReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                String act = intent.getAction();
+                if (BluetoothDevice.ACTION_FOUND.equals(act)) {
+                    BluetoothDevice dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                    if (dev != null) {
+                        addDiscoveredUnique(dev);
+                        String n = safeBtName(dev);
+                        if (n != null && (n.toUpperCase(Locale.ROOT).contains("OBD")
+                                || n.toUpperCase(Locale.ROOT).contains("ELM")
+                                || n.toUpperCase(Locale.ROOT).contains("V-LINK"))) {
+                            prefs.edit().putString("obd_target_mac", dev.getAddress())
+                                    .putString("obd_target_name", n).apply();
+                            updateBtTargetLabel();
+                            toast("Encontrado: " + n + " (" + dev.getAddress() + ")");
+                        }
+                    }
+                } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(act)) {
+                    showDiscoveredPicker();
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(BluetoothDevice.ACTION_FOUND);
+        filter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
+        registerReceiver(btDiscoveryReceiver, filter);
+
+        try {
+            if (adapter.isDiscovering()) adapter.cancelDiscovery();
+            adapter.startDiscovery();
+            toast("Buscando OBDII por 8s…");
+            ui.postDelayed(new Runnable() {
+                @Override public void run() {
+                    try {
+                        if (adapter.isDiscovering()) adapter.cancelDiscovery();
+                    } catch (SecurityException ignored) { }
+                }
+            }, 8000);
+        } catch (SecurityException e) {
+            toast("Sem permissão para buscar Bluetooth");
+        }
+    }
+
+    private void addDiscoveredUnique(BluetoothDevice dev) {
+        if (dev == null || dev.getAddress() == null) return;
+        for (BluetoothDevice d : discoveredBtDevices) {
+            if (dev.getAddress().equals(d.getAddress())) return;
+        }
+        discoveredBtDevices.add(dev);
+    }
+
+    private String safeBtName(BluetoothDevice dev) {
+        try { return dev.getName(); } catch (SecurityException e) { return null; }
+    }
+
+    private void showDiscoveredPicker() {
+        final List<BluetoothDevice> list = new ArrayList<BluetoothDevice>(discoveredBtDevices);
+        String[] labels = new String[list.size() + 1];
+        for (int i = 0; i < list.size(); i++) {
+            String n = safeBtName(list.get(i));
+            labels[i] = (n == null || n.isEmpty() ? "Sem nome" : n) + "\n" + list.get(i).getAddress();
+        }
+        labels[list.size()] = "+ Digitar endereço MAC manualmente…";
+        new AlertDialog.Builder(this)
+                .setTitle("Dispositivos Bluetooth encontrados (" + list.size() + ")")
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        if (which == list.size()) {
+                            editManualObdMac();
+                            return;
+                        }
+                        BluetoothDevice dev = list.get(which);
+                        String n = safeBtName(dev);
+                        if (n == null || n.isEmpty()) n = "OBDII";
+                        prefs.edit().putString("obd_target_mac", dev.getAddress())
+                                .putString("obd_target_name", n).apply();
+                        updateBtTargetLabel();
+                        toast("Alvo definido: " + n + " (" + dev.getAddress() + ")");
+                    }
+                })
+                .setNegativeButton("Fechar", null)
+                .show();
+    }
+
+    private void editManualObdMac() {
+        final EditText input = new EditText(this);
+        String cur = targetObdMac();
+        if (cur != null) input.setText(cur);
+        input.setHint("Ex.: 00:1D:A5:68:98:8B");
+        new AlertDialog.Builder(this)
+                .setTitle("Endereço MAC do OBDII")
+                .setView(input)
+                .setPositiveButton("Salvar", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        String mac = input.getText().toString().trim().toUpperCase(Locale.ROOT);
+                        if (mac.length() < 11) { toast("MAC inválido"); return; }
+                        prefs.edit().putString("obd_target_mac", mac)
+                                .putString("obd_target_name", "OBDII").apply();
+                        updateBtTargetLabel();
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void runBtMethod(String mode) {
+        String mac = targetObdMac();
+        if (mac == null) {
+            toast("Toque em Buscar OBDII primeiro para escolher o adaptador");
+            startObdDiscovery();
+            return;
+        }
+        toast("Testando método " + mode + " em " + mac + "…");
+        connectObd(mode, mac, targetObdName());
+    }
+
+    private void forcePairWithPin(final String pin) {
+        if (!ensureBtPermission()) return;
+        final String mac = targetObdMac();
+        if (mac == null) {
+            toast("Toque em Buscar OBDII primeiro");
+            startObdDiscovery();
+            return;
+        }
+        BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+        if (adapter == null) { toast("Sem Bluetooth"); return; }
+        final BluetoothDevice target = adapter.getRemoteDevice(mac);
+        try { adapter.cancelDiscovery(); } catch (SecurityException ignored) { }
+
+        if (btPairingReceiver != null) {
+            try { unregisterReceiver(btPairingReceiver); } catch (Exception ignored) { }
+        }
+        btPairingReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                String act = intent.getAction();
+                BluetoothDevice dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                if (dev == null || !mac.equalsIgnoreCase(dev.getAddress())) return;
+                if (BluetoothDevice.ACTION_PAIRING_REQUEST.equals(act)) {
+                    try {
+                        dev.setPin(pin.getBytes("UTF-8"));
+                        dev.setPairingConfirmation(true);
+                        if (isOrderedBroadcast()) abortBroadcast();
+                        postToast("PIN " + pin + " enviado para " + mac);
+                    } catch (Exception e) {
+                        postToast("Erro ao interceptar PIN: " + e.getMessage());
+                    }
+                } else if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(act)) {
+                    int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE);
+                    if (state == BluetoothDevice.BOND_BONDED) {
+                        postToast("Pareado com sucesso! Conectando SPP…");
+                        connectObd("spp", mac, targetObdName());
+                    } else if (state == BluetoothDevice.BOND_NONE) {
+                        postToast("Pareamento com PIN " + pin + " recusado pela ROM/adaptador");
+                    }
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(BluetoothDevice.ACTION_PAIRING_REQUEST);
+        filter.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        filter.setPriority(IntentFilter.SYSTEM_HIGH_PRIORITY);
+        registerReceiver(btPairingReceiver, filter);
+
+        try {
+            boolean started = target.createBond();
+            toast(started ? "Forçando pareamento com PIN " + pin + "…" : "createBond() retornou false (já pareado ou bloqueado)");
+        } catch (SecurityException e) {
+            toast("Sem permissão de pareamento Bluetooth");
+        }
+    }
+
+    private void tryAllBtMethods() {
+        if (!ensureBtPermission()) return;
+        final String mac = targetObdMac();
+        final String name = targetObdName();
+        if (mac == null) {
+            toast("Toque em Buscar OBDII primeiro");
+            startObdDiscovery();
+            return;
+        }
+        disconnectObd("Testando todos os métodos…");
+        final String[] modes = {"spp_insecure", "spp_insecure_ch1", "ble", "spp_ch1", "spp"};
+        new Thread(new Runnable() {
+            @Override public void run() {
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                if (adapter == null) { postToast("Sem Bluetooth"); return; }
+                StringBuilder log = new StringBuilder();
+                for (final String m : modes) {
+                    tel.status = "Testando " + m + "…";
+                    ObdTransport t = null;
+                    try {
+                        t = "ble".equals(m)
+                                ? new ObdTransport.BleTransport(MainActivity.this, adapter, mac)
+                                : new ObdTransport.SppTransport(adapter, mac, m);
+                        t.close();
+                        postToast("FUNCIONOU com " + m + "! Conectando…");
+                        ui.post(new Runnable() {
+                            @Override public void run() { connectObd(m, mac, name); }
+                        });
+                        return;
+                    } catch (Exception e) {
+                        if (t != null) t.close();
+                        log.append("• ").append(m).append(": ")
+                                .append(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())
+                                .append("\n");
+                    }
+                }
+                tel.status = "Todos os métodos BT falharam";
+                final String summary = log.toString().trim();
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("Resultado dos testes Bluetooth")
+                                .setMessage(summary + "\n\nSe todos falharam, a ROM da central trava BT SPP para OBD2 — use adaptador OBD2 Wi-Fi.")
+                                .setPositiveButton("Fechar", null)
+                                .show();
+                    }
+                });
+            }
+        }, "bt-probe").start();
+    }
+
     private void pickObdDevice() {
         String[] types = {
                 "Bluetooth clássico (ELM327 SPP)",
@@ -2507,7 +2852,7 @@ public class MainActivity extends Activity {
                 if (adapter == null) { tel.status = "Sem Bluetooth"; return; }
                 transport = "ble".equals(mode)
                         ? new ObdTransport.BleTransport(this, adapter, addr)
-                        : new ObdTransport.SppTransport(adapter, addr);
+                        : new ObdTransport.SppTransport(adapter, addr, mode);
             }
         } catch (Exception e) {
             tel.connected = false;

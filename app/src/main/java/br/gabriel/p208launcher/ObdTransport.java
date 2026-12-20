@@ -36,25 +36,42 @@ interface ObdTransport {
     UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB");
 
-    /** Conexão via Bluetooth clássico SPP. */
+    /** Conexão via Bluetooth clássico SPP (padrão ou variantes diretas/inseguras). */
     final class SppTransport implements ObdTransport {
         private final BluetoothSocket socket;
 
         SppTransport(BluetoothAdapter adapter, String mac) throws IOException {
+            this(adapter, mac, "spp");
+        }
+
+        SppTransport(BluetoothAdapter adapter, String mac, String variant) throws IOException {
             BluetoothDevice device = adapter.getRemoteDevice(mac);
             try { adapter.cancelDiscovery(); } catch (SecurityException ignored) { }
             BluetoothSocket s;
             try {
-                s = device.createRfcommSocketToServiceRecord(SPP_UUID);
-                s.connect();
-            } catch (Exception first) {
-                try {
+                if ("spp_insecure".equals(variant)) {
+                    s = device.createInsecureRfcommSocketToServiceRecord(SPP_UUID);
+                    s.connect();
+                } else if ("spp_insecure_ch1".equals(variant)) {
+                    s = (BluetoothSocket) device.getClass()
+                            .getMethod("createInsecureRfcommSocket", int.class).invoke(device, 1);
+                    s.connect();
+                } else if ("spp_ch1".equals(variant)) {
                     s = (BluetoothSocket) device.getClass()
                             .getMethod("createRfcommSocket", int.class).invoke(device, 1);
                     s.connect();
-                } catch (Exception second) {
-                    throw new IOException("Falha SPP", second);
+                } else {
+                    try {
+                        s = device.createRfcommSocketToServiceRecord(SPP_UUID);
+                        s.connect();
+                    } catch (Exception first) {
+                        s = (BluetoothSocket) device.getClass()
+                                .getMethod("createRfcommSocket", int.class).invoke(device, 1);
+                        s.connect();
+                    }
                 }
+            } catch (Exception e) {
+                throw new IOException("Falha " + variant + ": " + e.getMessage(), e);
             }
             this.socket = s;
         }
