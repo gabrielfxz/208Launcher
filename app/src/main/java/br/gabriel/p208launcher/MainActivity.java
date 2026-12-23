@@ -39,6 +39,12 @@ import android.location.LocationListener;
 import android.location.LocationManager;
 import android.media.AudioManager;
 import android.media.ExifInterface;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -74,6 +80,8 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.io.FileOutputStream;
@@ -133,7 +141,16 @@ public class MainActivity extends Activity {
     private float u = 1f; // unidade de escala (largura/1280)
 
     private FrameLayout root;
-    private View homeView, obdView, drawerView, settingsView;
+    private View homeView, obdView, drawerView, settingsView, remoteView;
+    private volatile String currentScreenName = "home";
+    private static RemoteServer activeRemoteServer;
+    private static boolean keepRemoteAcrossRecreate = false;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback wifiCallback;
+    private volatile InetAddress wifiIpv4;
+    private String lastRemoteStateJson = "";
+    private String cachedQrUrl = "";
+    private Bitmap cachedQrBitmap = null;
     private TextView brandTv, engineTitleTv, brightnessBtnTv, weatherTv;
     private ImageView brightnessIconIv, homeFuelIconIv, playBtnIv;
     private TextView homeAvgTv, homeInstantTv, homeTripTv, homeCostTv, homeIndicatorsTv, homeFuelTopTv;
@@ -211,19 +228,28 @@ public class MainActivity extends Activity {
         obdView = buildObd();
         drawerView = buildDrawer();
         settingsView = buildSettings();
+        remoteView = buildRemote();
         obdView.setVisibility(View.GONE);
         drawerView.setVisibility(View.GONE);
         settingsView.setVisibility(View.GONE);
+        remoteView.setVisibility(View.GONE);
         root.addView(homeView);
         root.addView(obdView);
         root.addView(drawerView);
         root.addView(settingsView);
+        root.addView(remoteView);
         highwayOverlay = buildHighwayOverlay();
         highwayOverlay.setVisibility(View.GONE);
         root.addView(highwayOverlay);
         setContentView(root);
         immersive();
         applyBrightness();
+
+        keepRemoteAcrossRecreate = false;
+        if (activeRemoteServer != null && activeRemoteServer.isRunning()) {
+            activeRemoteServer.setCallback(remoteCallback);
+        }
+        registerWifiMonitor();
 
         ui.post(tickRunnable);
         startGpsSpeed();
@@ -242,6 +268,13 @@ public class MainActivity extends Activity {
         cancelObdReconnect();
         stopGpsSpeed();
         unregisterBtReceivers();
+        unregisterWifiMonitor();
+        if (keepRemoteAcrossRecreate) {
+            if (activeRemoteServer != null) activeRemoteServer.setCallback(null);
+        } else if (activeRemoteServer != null) {
+            activeRemoteServer.stop();
+            activeRemoteServer = null;
+        }
         disconnectObd("OBD2 desconectado");
         ui.removeCallbacksAndMessages(null);
     }
@@ -269,7 +302,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (obdView.getVisibility() == View.VISIBLE || drawerView.getVisibility() == View.VISIBLE
-                || settingsView.getVisibility() == View.VISIBLE) {
+                || settingsView.getVisibility() == View.VISIBLE
+                || (remoteView != null && remoteView.getVisibility() == View.VISIBLE)) {
             showHome();
         }
         // Na home de um launcher, "voltar" não faz nada.
@@ -338,6 +372,13 @@ public class MainActivity extends Activity {
                 .putBoolean("brightness_auto", false)
                 .apply();
         applyBrightness();
+        recreateKeepingRemote();
+    }
+
+    private void recreateKeepingRemote() {
+        if (activeRemoteServer != null && activeRemoteServer.isRunning()) {
+            keepRemoteAcrossRecreate = true;
+        }
         recreate();
     }
 
@@ -1653,6 +1694,7 @@ public class MainActivity extends Activity {
 
     // ---------- navegação entre telas ----------
     private void showHome() {
+        currentScreenName = "home";
         // Reconstrói pra dock refletir os apps recentes.
         root.removeView(homeView);
         homeView = buildHome();
@@ -1662,10 +1704,13 @@ public class MainActivity extends Activity {
         obdView.setVisibility(View.GONE);
         drawerView.setVisibility(View.GONE);
         settingsView.setVisibility(View.GONE);
+        if (remoteView != null) remoteView.setVisibility(View.GONE);
         immersive();
+        pushRemoteStateIfChanged(false);
     }
 
     private void showSettings() {
+        currentScreenName = "settings";
         // Reconstrói pra refletir valores atuais das preferências.
         root.removeView(settingsView);
         settingsView = buildSettings();
@@ -1674,24 +1719,47 @@ public class MainActivity extends Activity {
         obdView.setVisibility(View.GONE);
         drawerView.setVisibility(View.GONE);
         settingsView.setVisibility(View.VISIBLE);
+        if (remoteView != null) remoteView.setVisibility(View.GONE);
         immersive();
+        pushRemoteStateIfChanged(false);
     }
 
     private void showObd() {
+        currentScreenName = "obd";
         homeView.setVisibility(View.GONE);
         obdView.setVisibility(View.VISIBLE);
         drawerView.setVisibility(View.GONE);
         settingsView.setVisibility(View.GONE);
+        if (remoteView != null) remoteView.setVisibility(View.GONE);
         immersive();
+        pushRemoteStateIfChanged(false);
     }
 
     private void showDrawer() {
+        currentScreenName = "apps";
         refreshDrawer();
         homeView.setVisibility(View.GONE);
         obdView.setVisibility(View.GONE);
         drawerView.setVisibility(View.VISIBLE);
         settingsView.setVisibility(View.GONE);
+        if (remoteView != null) remoteView.setVisibility(View.GONE);
         immersive();
+        pushRemoteStateIfChanged(false);
+    }
+
+    private void showRemote() {
+        currentScreenName = "remote";
+        refreshWifiAddressNow();
+        if (remoteView != null) root.removeView(remoteView);
+        remoteView = buildRemote();
+        root.addView(remoteView);
+        homeView.setVisibility(View.GONE);
+        obdView.setVisibility(View.GONE);
+        drawerView.setVisibility(View.GONE);
+        settingsView.setVisibility(View.GONE);
+        remoteView.setVisibility(View.VISIBLE);
+        immersive();
+        pushRemoteStateIfChanged(false);
     }
 
     // ---------- tela OBD / computador de bordo ----------
@@ -2106,6 +2174,7 @@ public class MainActivity extends Activity {
                         + (tel.rpmHz > 0.5 ? "   ·   " + fmt(tel.rpmHz, 1) + " Hz" : "")
                 : "Pareie o adaptador ELM327 no Bluetooth da central e toque em Conectar OBD2.");
         if (graphView != null) graphView.invalidate();
+        pushRemoteStateIfChanged(false);
     }
 
     private void updateStatusRows() {
@@ -3391,6 +3460,15 @@ public class MainActivity extends Activity {
                     @Override public void onClick(View v) { showMaintenanceDialog(); }
                 }));
 
+        // --- Controle remoto ---
+        list.addView(settingsSection("CONTROLE REMOTO"));
+        boolean remoteOn = activeRemoteServer != null && activeRemoteServer.isRunning();
+        list.addView(settingRow("Controle pelo celular (Wi-Fi)",
+                remoteOn ? "Ligado · " + activeRemoteServer.getBaseUrl() : "Desligado",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { showRemote(); }
+                }));
+
         // --- Sistema ---
         list.addView(settingsSection("SISTEMA"));
         list.addView(settingRow("Zerar viagem", fmt(realTrip.distanceKm, 1) + " km acumulados",
@@ -4210,6 +4288,467 @@ public class MainActivity extends Activity {
         reader.close();
         conn.disconnect();
         return new JSONObject(sb.toString());
+    }
+
+    // ---------- controle remoto web (HTTP + SSE na rede local) ----------
+    private final RemoteServer.Callback remoteCallback = new RemoteServer.Callback() {
+        @Override public String getStateJson() {
+            return buildRemoteStateJson();
+        }
+
+        @Override public void onCommand(final String cmd, final JSONObject payload) {
+            ui.post(new Runnable() {
+                @Override public void run() {
+                    handleRemoteCommand(cmd, payload);
+                }
+            });
+        }
+
+        @Override public void onClientJoined(final String ip) {
+            ui.post(new Runnable() {
+                @Override public void run() {
+                    toast("Controle remoto conectado: " + ip);
+                }
+            });
+        }
+
+        @Override public void onClientsChanged() {
+            ui.post(new Runnable() {
+                @Override public void run() {
+                    if (remoteView != null && remoteView.getVisibility() == View.VISIBLE) {
+                        showRemote();
+                    }
+                }
+            });
+        }
+    };
+
+    private View buildRemote() {
+        LinearLayout frame = col();
+        frame.setBackgroundColor(bgColor());
+        frame.setPadding(px(30), px(20), px(30), px(18));
+
+        boolean running = activeRemoteServer != null && activeRemoteServer.isRunning();
+        InetAddress ipAddr = wifiIpv4;
+
+        TextView statusPill = tv(running ? "● Ligado" : (ipAddr != null ? "○ Desligado" : "○ Sem Wi-Fi"),
+                16, running ? successColor() : mutedColor(), true);
+        statusPill.setPadding(px(18), px(11), px(18), px(11));
+        statusPill.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 999));
+        statusPill.setElevation(px(2));
+        frame.addView(screenHeader("CONTROLE REMOTO", "Acesso pelo celular", statusPill));
+        frame.addView(spacer(1, 18));
+
+        if (ipAddr == null) {
+            LinearLayout card = col();
+            card.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 24));
+            card.setPadding(px(28), px(28), px(28), px(28));
+            card.setElevation(px(2));
+            card.addView(tvDisplay("A central não está em nenhuma rede Wi-Fi", 26, onSurfaceColor(), true));
+            card.addView(spacer(1, 10));
+            card.addView(tv("Ative o Acesso Pessoal (hotspot) no celular e conecte a central nessa rede Wi-Fi. "
+                    + "Assim que conectar, o QR code aparecerá aqui automaticamente.", 17, mutedColor(), false));
+            card.addView(spacer(1, 22));
+            LinearLayout btns = row();
+            btns.addView(chipButton("Conectar ao Wi-Fi", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    try { startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)); }
+                    catch (Exception e) { toast("Não abriu as configurações de Wi-Fi"); }
+                }
+            }));
+            btns.addView(spacer(12, 1));
+            btns.addView(chipButton("Verificar novamente", new View.OnClickListener() {
+                @Override public void onClick(View v) { showRemote(); }
+            }));
+            card.addView(btns);
+            frame.addView(card, lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0));
+            return frame;
+        }
+
+        if (!running) {
+            LinearLayout card = col();
+            card.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 24));
+            card.setPadding(px(28), px(28), px(28), px(28));
+            card.setElevation(px(2));
+            card.addView(tvDisplay("Pronto para parear", 26, onSurfaceColor(), true));
+            card.addView(spacer(1, 8));
+            card.addView(tv("Wi-Fi ativo · IP da central: " + ipAddr.getHostAddress(), 17, primaryColor(), true));
+            card.addView(spacer(1, 12));
+            card.addView(tv("Ligue o controle remoto para gerar um QR code de sessão. "
+                    + "Quando desligado, nenhuma porta fica aberta.", 17, mutedColor(), false));
+            card.addView(spacer(1, 22));
+            LinearLayout btns = row();
+            TextView startBtn = chipButton("Ligar controle remoto", new View.OnClickListener() {
+                @Override public void onClick(View v) { startRemoteServer(); }
+            });
+            startBtn.setBackground(rippleBg(withAlpha(primaryColor(), lightTheme() ? 32 : 56), primaryColor(), 999));
+            btns.addView(startBtn);
+            btns.addView(spacer(12, 1));
+            btns.addView(chipButton("Trocar Wi-Fi", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    try { startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)); }
+                    catch (Exception e) { toast("Não abriu as configurações de Wi-Fi"); }
+                }
+            }));
+            card.addView(btns);
+            frame.addView(card, lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0));
+            return frame;
+        }
+
+        // Estado conectado + servidor ligado: QR à esquerda, clientes à direita
+        LinearLayout cols = row();
+        frame.addView(cols, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        LinearLayout left = col();
+        left.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 24));
+        left.setPadding(px(24), px(22), px(24), px(22));
+        left.setGravity(Gravity.CENTER_HORIZONTAL);
+        left.setElevation(px(2));
+
+        String pairUrl = activeRemoteServer.getPairUrl();
+        Bitmap qrBmp = getOrBuildQrBitmap(pairUrl, px(240));
+        if (qrBmp != null) {
+            FrameLayout qrWrap = new FrameLayout(this);
+            qrWrap.setBackground(cardBg(Color.WHITE, outlineVariantColor(), 18));
+            qrWrap.setPadding(px(12), px(12), px(12), px(12));
+            ImageView qrIv = new ImageView(this);
+            qrIv.setImageBitmap(qrBmp);
+            qrIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            qrWrap.addView(qrIv, new FrameLayout.LayoutParams(px(240), px(240)));
+            left.addView(qrWrap);
+        }
+        left.addView(spacer(1, 14));
+        TextView urlTv = tv(activeRemoteServer.getBaseUrl(), 18, onSurfaceColor(), true);
+        if (fontMono != null) urlTv.setTypeface(fontMono);
+        left.addView(urlTv);
+        left.addView(spacer(1, 4));
+        left.addView(tv("Escaneie o QR com a câmera do celular na mesma rede Wi-Fi", 14, mutedColor(), false));
+        left.addView(spacer(1, 16));
+
+        LinearLayout actions = row();
+        actions.addView(chipButton("Gerar novo QR", new View.OnClickListener() {
+            @Override public void onClick(View v) { rotateRemoteQr(); }
+        }));
+        actions.addView(spacer(10, 1));
+        actions.addView(chipButton("Desligar", new View.OnClickListener() {
+            @Override public void onClick(View v) { stopRemoteServer(); }
+        }));
+        left.addView(actions);
+        cols.addView(left, lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.05f));
+        cols.addView(spacer(16, 1));
+
+        LinearLayout right = col();
+        right.setBackground(cardBg(surfaceColor(), outlineVariantColor(), 24));
+        right.setPadding(px(24), px(22), px(24), px(22));
+        right.setElevation(px(2));
+
+        List<RemoteServer.ClientInfo> clients = activeRemoteServer.getConnectedClients();
+        TextView rightTitle = tv("DISPOSITIVOS CONECTADOS (" + clients.size() + ")", 13, primaryColor(), true);
+        rightTitle.setLetterSpacing(0.08f);
+        right.addView(rightTitle);
+        right.addView(spacer(1, 14));
+
+        ScrollView clientScroll = new ScrollView(this);
+        LinearLayout clientList = col();
+        clientScroll.addView(clientList);
+        if (clients.isEmpty()) {
+            clientList.addView(tv("Nenhum celular conectado ainda.", 17, onSurfaceColor(), true));
+            clientList.addView(spacer(1, 6));
+            clientList.addView(tv("Aponte a câmera do celular para o QR code ao lado. "
+                    + "Sem o token do QR, nenhum aparelho na rede consegue controlar a central.",
+                    15, mutedColor(), false));
+        } else {
+            SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm:ss", Locale.forLanguageTag("pt-BR"));
+            for (RemoteServer.ClientInfo c : clients) {
+                LinearLayout item = row();
+                item.setGravity(Gravity.CENTER_VERTICAL);
+                item.setPadding(px(16), px(12), px(16), px(12));
+                item.setBackground(cardBg(surfaceLowColor(), outlineVariantColor(), 14));
+                LinearLayout.LayoutParams ipLp = lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0);
+                ipLp.bottomMargin = px(8);
+                item.setLayoutParams(ipLp);
+                TextView ipTv = tv(c.ip, 17, onSurfaceColor(), true);
+                if (fontMono != null) ipTv.setTypeface(fontMono);
+                item.addView(ipTv, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                item.addView(tv("desde " + timeFmt.format(new Date(c.connectedAtMs)), 14, mutedColor(), false));
+                clientList.addView(item);
+            }
+        }
+        right.addView(clientScroll, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        right.addView(spacer(1, 12));
+        right.addView(tv("Comandos ativos: volume, mídia, telas (Home/OBD2/Apps/Config) e tema Claro/Escuro.",
+                14, mutedColor(), false));
+        cols.addView(right, lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        return frame;
+    }
+
+    private Bitmap getOrBuildQrBitmap(String url, int sizePx) {
+        if (url == null || url.isEmpty()) return null;
+        if (url.equals(cachedQrUrl) && cachedQrBitmap != null && !cachedQrBitmap.isRecycled()) {
+            return cachedQrBitmap;
+        }
+        try {
+            cachedQrBitmap = QrCodeEncoder.encodeToBitmap(url, sizePx);
+            cachedQrUrl = url;
+            return cachedQrBitmap;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void startRemoteServer() {
+        refreshWifiAddressNow();
+        InetAddress addr = wifiIpv4;
+        if (addr == null) {
+            toast("Conecte a central a uma rede Wi-Fi primeiro");
+            showRemote();
+            return;
+        }
+        try {
+            byte[] html = readAssetBytes("remote.html");
+            if (activeRemoteServer != null) activeRemoteServer.stop();
+            RemoteServer server = new RemoteServer(html, remoteCallback);
+            server.start(addr);
+            activeRemoteServer = server;
+            lastRemoteStateJson = "";
+            toast("Controle remoto ligado em " + server.getBaseUrl());
+            showRemote();
+        } catch (Exception e) {
+            toast("Erro ao ligar controle remoto: " + e.getMessage());
+        }
+    }
+
+    private void stopRemoteServer() {
+        if (activeRemoteServer != null) {
+            activeRemoteServer.stop();
+            activeRemoteServer = null;
+        }
+        cachedQrUrl = "";
+        cachedQrBitmap = null;
+        lastRemoteStateJson = "";
+        toast("Controle remoto desligado");
+        if (remoteView != null && remoteView.getVisibility() == View.VISIBLE) {
+            showRemote();
+        }
+    }
+
+    private void rotateRemoteQr() {
+        if (activeRemoteServer == null || !activeRemoteServer.isRunning()) return;
+        activeRemoteServer.rotateToken();
+        cachedQrUrl = "";
+        cachedQrBitmap = null;
+        toast("Novo QR gerado — dispositivos anteriores desconectados");
+        showRemote();
+    }
+
+    private byte[] readAssetBytes(String assetName) throws IOException {
+        InputStream in = getAssets().open(assetName);
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            return out.toByteArray();
+        } finally {
+            in.close();
+        }
+    }
+
+    private void registerWifiMonitor() {
+        try {
+            connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (connectivityManager == null) return;
+            refreshWifiAddressNow();
+            wifiCallback = new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network network) {
+                    updateWifiFromNetwork(network);
+                }
+
+                @Override public void onLinkPropertiesChanged(Network network, LinkProperties lp) {
+                    onWifiAddressChanged(extractIpv4(lp));
+                }
+
+                @Override public void onLost(Network network) {
+                    refreshWifiAddressNow();
+                }
+            };
+            NetworkRequest req = new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .build();
+            connectivityManager.registerNetworkCallback(req, wifiCallback);
+        } catch (Exception ignored) { }
+    }
+
+    private void unregisterWifiMonitor() {
+        if (connectivityManager != null && wifiCallback != null) {
+            try { connectivityManager.unregisterNetworkCallback(wifiCallback); }
+            catch (Exception ignored) { }
+            wifiCallback = null;
+        }
+    }
+
+    private void refreshWifiAddressNow() {
+        if (connectivityManager == null) {
+            connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        }
+        InetAddress found = null;
+        if (connectivityManager != null) {
+            try {
+                for (Network n : connectivityManager.getAllNetworks()) {
+                    NetworkCapabilities caps = connectivityManager.getNetworkCapabilities(n);
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        found = extractIpv4(connectivityManager.getLinkProperties(n));
+                        if (found != null) break;
+                    }
+                }
+            } catch (Exception ignored) { }
+        }
+        onWifiAddressChanged(found);
+    }
+
+    private void updateWifiFromNetwork(Network network) {
+        if (connectivityManager == null || network == null) return;
+        try {
+            onWifiAddressChanged(extractIpv4(connectivityManager.getLinkProperties(network)));
+        } catch (Exception ignored) { }
+    }
+
+    private static InetAddress extractIpv4(LinkProperties lp) {
+        if (lp == null) return null;
+        for (LinkAddress la : lp.getLinkAddresses()) {
+            InetAddress addr = la.getAddress();
+            if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
+                return addr;
+            }
+        }
+        return null;
+    }
+
+    private void onWifiAddressChanged(final InetAddress newAddr) {
+        InetAddress prev = wifiIpv4;
+        String prevIp = prev != null ? prev.getHostAddress() : null;
+        String newIp = newAddr != null ? newAddr.getHostAddress() : null;
+        wifiIpv4 = newAddr;
+        if (prevIp == null ? newIp == null : prevIp.equals(newIp)) return;
+
+        ui.post(new Runnable() {
+            @Override public void run() {
+                if (activeRemoteServer != null && activeRemoteServer.isRunning()) {
+                    if (newAddr == null) {
+                        activeRemoteServer.stop();
+                        activeRemoteServer = null;
+                        cachedQrUrl = "";
+                        cachedQrBitmap = null;
+                        toast("Wi-Fi desconectado — controle remoto desligado");
+                    } else if (!newAddr.getHostAddress().equals(activeRemoteServer.getHostIp())) {
+                        try {
+                            activeRemoteServer.start(newAddr);
+                            cachedQrUrl = "";
+                            cachedQrBitmap = null;
+                            toast("IP mudou — QR code atualizado");
+                        } catch (Exception e) {
+                            activeRemoteServer.stop();
+                            activeRemoteServer = null;
+                        }
+                    }
+                }
+                if (remoteView != null && remoteView.getVisibility() == View.VISIBLE) {
+                    showRemote();
+                }
+            }
+        });
+    }
+
+    private void handleRemoteCommand(String cmd, JSONObject payload) {
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if ("volume.set".equals(cmd) && am != null) {
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            int target = Math.max(0, Math.min(max, payload.optInt("value", 0)));
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+        } else if ("volume.step".equals(cmd) && am != null) {
+            int step = payload.optInt("value", 0);
+            if (step != 0) {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                        step > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                        AudioManager.FLAG_SHOW_UI);
+            }
+        } else if ("volume.mute".equals(cmd) && am != null) {
+            boolean muted = am.isStreamMute(AudioManager.STREAM_MUSIC);
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                    muted ? AudioManager.ADJUST_UNMUTE : AudioManager.ADJUST_MUTE, 0);
+        } else if ("media.playPause".equals(cmd)) {
+            dispatchMediaAction(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+        } else if ("media.next".equals(cmd)) {
+            dispatchMediaAction(KeyEvent.KEYCODE_MEDIA_NEXT);
+        } else if ("media.previous".equals(cmd)) {
+            dispatchMediaAction(KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+        } else if ("screen.show".equals(cmd)) {
+            String target = payload.optString("value", "home");
+            if (highwayOverlay != null && highwayOverlay.getVisibility() == View.VISIBLE) {
+                highwayOverlay.setVisibility(View.GONE);
+            }
+            if ("home".equals(target)) showHome();
+            else if ("obd".equals(target)) showObd();
+            else if ("apps".equals(target)) showDrawer();
+            else if ("settings".equals(target)) showSettings();
+        } else if ("theme.set".equals(cmd)) {
+            String target = payload.optString("value", "");
+            boolean wantLight = "light".equals(target);
+            if (("light".equals(target) || "dark".equals(target)) && wantLight != lightTheme()) {
+                toggleTheme();
+                return;
+            }
+        }
+        pushRemoteStateIfChanged(true);
+    }
+
+    private void dispatchMediaAction(int keyCode) {
+        if (MediaListenerService.transport(keyCode)) return;
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) {
+            am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
+            am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
+        }
+    }
+
+    private String buildRemoteStateJson() {
+        try {
+            JSONObject rootObj = new JSONObject();
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                rootObj.put("volume", am.getStreamVolume(AudioManager.STREAM_MUSIC));
+                rootObj.put("maxVolume", am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                rootObj.put("muted", am.isStreamMute(AudioManager.STREAM_MUSIC));
+            } else {
+                rootObj.put("volume", 0);
+                rootObj.put("maxVolume", 15);
+                rootObj.put("muted", false);
+            }
+            JSONObject media = new JSONObject();
+            media.put("title", MediaListenerService.title != null ? MediaListenerService.title : "");
+            media.put("artist", MediaListenerService.artist != null ? MediaListenerService.artist : "");
+            media.put("app", MediaListenerService.appName != null ? MediaListenerService.appName : "");
+            media.put("playing", MediaListenerService.playing);
+            rootObj.put("media", media);
+            rootObj.put("theme", lightTheme() ? "light" : "dark");
+            rootObj.put("screen", currentScreenName);
+            rootObj.put("accent", String.format(Locale.US, "#%06X", (0xFFFFFF & primaryColor())));
+            rootObj.put("version", appVersionName());
+            return rootObj.toString();
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    private void pushRemoteStateIfChanged(boolean force) {
+        RemoteServer server = activeRemoteServer;
+        if (server == null || !server.isRunning()) return;
+        String json = buildRemoteStateJson();
+        if (force || !json.equals(lastRemoteStateJson)) {
+            lastRemoteStateJson = json;
+            server.broadcastState(json);
+        }
     }
 
 }

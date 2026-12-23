@@ -13,10 +13,24 @@ O Gabriel trabalha neste projeto tanto com o Muse quanto no Antigravity,
 então: **mantenha este arquivo e o README atualizados** quando algo mudar
 (versão, comportamento, o que já foi testado na central real).
 
-## Estado atual (2026-12-20)
+## Estado atual (2026-12-23)
 
-- **v1.2.0** compilada e assinada (chave debug), **ainda não testada na
-  central real**. Novidades v1.2.0 (`docs/plano-melhorias-v1.2.md`):
+- **v1.3.0** compilada e assinada (chave debug), **ainda não testada na
+  central real**. Novidades v1.3.0:
+  **Controle Remoto Web** na rede local (sem app nativo, zero
+  dependências externas, rodando dentro da `MainActivity` sem foreground
+  service): encoder QR leve em Java puro (`QrCodeEncoder`), servidor
+  HTTP + SSE mínimo sobre `ServerSocket` (`RemoteServer`, bind apenas no
+  IPv4 do Wi-Fi, portas 8080–8085, token 128 bits em tempo constante,
+  rate limit por IP, rotação de QR derrubando clientes, lista de
+  dispositivos conectados), página mobile-first offline
+  (`assets/remote.html`) e tela `buildRemote()` acessível em
+  Configurações → Controle pelo celular (Wi-Fi). Comandos: volume
+  (slider/step/mute), mídia (play-pause/next/previous + now playing),
+  telas (Home/OBD2/Apps/Config) e tema Claro/Escuro (sobrevive ao
+  `recreate()`). Permissões adicionadas: `ACCESS_NETWORK_STATE` e
+  `ACCESS_WIFI_STATE`.
+- **v1.2.0**:
   scroll horizontal na barra de ações OBD2 + scroll interno nos cards
   Viagem/Motor, ripple em `chipButton`/`settingRow`, GPS iniciado em
   runtime após permissão, marcador visual nas pills fixadas do dock,
@@ -25,7 +39,7 @@ então: **mantenha este arquivo e o README atualizados** quando algo mudar
   velocidade (60–120 km/h) no cockpit e Modo Rodovia, comparador real
   Etanol vs Gasolina (`TripStore.fuelAdvice`), lembretes de manutenção
   por km (`MaintenanceStore`) e backup/restauração JSON via SAF.
-  Novidades v1.1.0 (`docs/plano-melhorias-v1.1.md`):
+  Novidades v1.1.0:
   ripple nos botões/cards, Play/Pause dinâmico com barra de progresso,
   zero emojis na barra superior (`ic_fuel`, `ic_sun`, `ic_moon`), versão
   dinâmica em Sobre, remoção de código/assets mortos, reconexão OBD2 com
@@ -115,10 +129,17 @@ então: **mantenha este arquivo e o README atualizados** quando algo mudar
 
 ## Arquitetura / decisões
 
-- **Java puro, zero dependências**, só framework Android. Um arquivo só:
-  `app/src/main/java/br/gabriel/p208launcher/MainActivity.java`
-  (UI programática, sem XML de layout; escala por `u = largura/1280`).
-  Manter assim enquanto der: roda leve na central e compila em qualquer lugar.
+Documentação técnica completa de todas as classes Java, protocolos,
+chaves de `SharedPreferences`, permissões e threads em `docs/architecture.md`.
+
+- **Java puro, zero dependências**, só framework Android, em
+  `app/src/main/java/br/gabriel/p208launcher/`:
+  `MainActivity.java` (UI programática, sem XML de layout; escala por
+  `u = largura/1280`), `MediaListenerService.java`, `ObdTransport.java`,
+  `TripStore.java`, `MaintenanceStore.java`, `RemoteServer.java` e
+  `QrCodeEncoder.java` (mais `app/src/main/assets/remote.html`).
+  Manter leve e sem dependências externas: roda liso na central e
+  compila em qualquer lugar.
 - `minSdk 26`, `targetSdk 34`, landscape forçado, fullscreen imersivo.
   Package: `br.gabriel.p208launcher`.
 - **OBD2**: ELM327 via `ObdTransport` — Bluetooth clássico (SPP, UUID
@@ -148,12 +169,14 @@ então: **mantenha este arquivo e o README atualizados** quando algo mudar
 
 ## Roadmap / ideias
 
-1. Testar na central: foto da tela, versão do Android e resolução
-   (Configurações → Sobre); ajustar escala e pacotes do dock.
-2. Confirmar o tipo do adaptador dele (clássico/BLE/Wi-Fi); suportar BLE/Wi-Fi se for o caso.
-3. Mini-mapa na home; tela "desde o abastecimento"; personalização
-   (placa); histórico de viagens. (Música tocando via notification
-   listener e apps recentes já entraram, v0.6/v0.8.)
+1. Testar na central Essgoo real: foto da tela, versão do Android e
+   resolução (Configurações → Sobre); ajustar escala e pacotes do dock;
+   validar ELM327 e o Controle Remoto Web com Acesso Pessoal do iPhone
+   (incluindo comportamento ao alternar para outro app sem foreground
+   service).
+2. Fase 2 do Controle Remoto Web (só se houver demanda): `LocalOnlyHotspot`,
+   enviar destino pro Waze/Maps (`geo:`), telemetria OBD2 espelhada.
+3. Mini-mapa na home e personalização de placa.
 4. Se um dia publicar: chave de assinatura própria e ícone adaptativo.
 
 ## Cuidados

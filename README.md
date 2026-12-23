@@ -1,4 +1,4 @@
-# 208 Launcher v1.0.2
+# 208 Launcher v1.3.0
 
 Tela inicial (launcher) Android para a central Essgoo 10" (4 GB RAM / 64 GB) do
 Peugeot 208 Griffe 1.6 16V manual (EC5). Cockpit digital inspirado nos
@@ -12,7 +12,7 @@ protótipo interativo em `docs/prototipo-interativo.html`.
 Previews individuais em `docs/` (home claro/escuro, OBD2, configurações e
 apps), gerados por `docs/generate_previews.py`.
 
-## O que tem (v1.0.2)
+## O que tem (v1.3.0)
 
 - **Home cockpit 1280×720**: barra superior com relógio, temperatura do
   clima, data curta, assinatura do carro, indicadores OBD2/tanque e pílula
@@ -63,22 +63,41 @@ apps), gerados por `docs/generate_previews.py`.
   título, cards arredondados com sombra suave, linhas de métrica
   rótulo/valor com divisórias (OBD2), linhas de configuração em cards e
   gaveta de apps em tiles.
-- **Computador de bordo OBD2** (ELM327 Bluetooth clássico/SPP): consumo
-  instantâneo com gráfico, média/distância/combustível/tempo/vel. média/
-  custo por km da viagem, RPM, temperaturas, carga, MAP, bateria, tanque,
-  óleo, ambiente, avanço, trims e VIN quando a ECU expõe. Leitura e
-  limpeza de DTC genérico (modos 03/04, com confirmação).
+- **Computador de bordo OBD2** (`ObdTransport` — ELM327 via Bluetooth
+  clássico/SPP, BLE GATT e Wi-Fi TCP): consumo instantâneo com gráfico,
+  média/distância/combustível/tempo/vel. média/custo por km da viagem,
+  autonomia estimada (tanque de 55 L), contador **"Desde o abastecimento"**,
+  histórico de viagens, comparador real **Etanol × Gasolina**, lembretes
+  de manutenção por km, fallback de velocidade via GPS, alertas visuais
+  EC5 (motor >102 °C, bateria <11,8/>14,9 V, tanque <15%, MIL),
+  Shift Light (Eco 2.800 / Esportivo 5.800 rpm), alerta de limite de
+  velocidade (60–120 km/h), Modo Rodovia, leitura e limpeza de DTC
+  genérico (modos 03/04, com confirmação) e reconexão automática.
+- **Gaveta de apps e dock**: busca rápida na gaveta, ocultar/exibir apps
+  e fixar apps favoritos no dock com toque longo.
 - **Configurações**: nome do carro/motor, foto do carro, cor do carro
   (modelo 3D), cor de destaque, apps recentes no dock, combustível e
-  preços, clima (cidade/GPS), reconexão automática do OBD2,
-  esquecer adaptador, manter tela ligada, relógio 24h/12h, tema/brilho
-  (níveis diurno/noturno por slider, automático por horário 6h30–18h30,
-  aplicar ao sistema todo com permissão), dados do veículo e informações
-  da central.
+  preços, clima (cidade/GPS), reconexão automática do OBD2, esquecer
+  adaptador, manter tela ligada, relógio 24h/12h, tema/brilho (níveis
+  diurno/noturno por slider, automático por horário 6h30–18h30, aplicar
+  ao sistema todo com permissão), Shift Light, alerta de velocidade,
+  manutenção, backup/restauração em JSON, **Controle remoto pelo celular**,
+  dados do veículo e informações da central.
 - **Fontes embarcadas**: Afacad Flux (números), Radio Canada Big (texto) e
   Source Code Pro (técnico), em `app/src/main/assets/fonts/` (OFL).
 - **Modo demo** com dados simulados; reconexão automática ao último
   adaptador; viagem salva entre sessões.
+- **Controle remoto web (v1.3.0)**: acesse o launcher pelo navegador do
+  celular (iPhone ou Android, sem instalar app) na mesma rede Wi-Fi ou
+  via Acesso Pessoal/hotspot do celular. Em **Configurações → Controle
+  pelo celular (Wi-Fi)**, ligue o servidor e escaneie o QR code exibido
+  na central para controlar volume (slider, −/mudo/+), mídia
+  (anterior/play-pause/próxima e faixa tocando), troca de telas
+  (Home/OBD2/Apps/Configurações) e tema Claro/Escuro em tempo real (SSE).
+  Desligado por padrão, token de sessão de 128 bits por QR, botão para
+  gerar novo QR (derruba sessões antigas) e lista de dispositivos
+  conectados. Nota: o iOS pode desligar o Acesso Pessoal automaticamente
+  se ficar sem clientes ativos.
 
 Rádio, câmera de ré e Bluetooth da central continuam os de fábrica — só
 muda a tela inicial.
@@ -93,7 +112,7 @@ Compare com a média da bomba e ajuste o **fator de calibração** na tela OBD2.
 
 ## Instalação na central
 
-1. Copie o APK (`dist/208-launcher-v1.0.2.apk` no build manual, ou
+1. Copie o APK (`dist/208-launcher-v1.3.0.apk` no build manual, ou
    `app/build/outputs/apk/debug/app-debug.apk` no Gradle) pra central e
    instale, permitindo "instalar apps desconhecidos" se ela bloquear.
 2. Abra o **208 Launcher** e confira o visual (Modo demo ajuda).
@@ -101,7 +120,11 @@ Compare com a média da bomba e ajuste o **fator de calibração** na tela OBD2.
    (ou Configurações → Apps → Apps padrão → App inicial). Pra voltar ao
    launcher de fábrica, o mesmo caminho.
 4. **OBD2**: pareie o ELM327 no Bluetooth da central (geralmente `OBDII`,
-   PIN `1234`), feche Torque/Car Scanner e conecte pelo app.
+   PIN `1234`), feche Torque/Car Scanner e conecte pelo app (suporta
+   Bluetooth clássico SPP, BLE GATT e Wi-Fi TCP).
+5. **Controle remoto web**: ative o Acesso Pessoal (hotspot) no celular
+   ou conecte ambos no mesmo Wi-Fi, abra **Configurações → Controle pelo
+   celular (Wi-Fi)** na central, ligue o servidor e escaneie o QR code.
 
 Requisitos: Android 8.0+ (API 26), tela landscape. Ainda **não testado na
 central real** — validar visual/escala, dock (Zlink/Rádio) e ELM327.
@@ -111,7 +134,10 @@ central real** — validar visual/escala, dock (Zlink/Rádio) e ELM327.
 - **Adaptador não aparece**: precisa estar pareado antes, às vezes pelo app
   Bluetooth de fábrica da central.
 - **Conecta mas não lê**: ignição ligada? Outro app segurando o adaptador?
-  BLE/Wi-Fi não são suportados — só Bluetooth clássico SPP.
+  Confirme o modo certo na tela OBD2 (Bluetooth clássico SPP, BLE ou Wi-Fi).
+- **Controle remoto não abre no celular**: confirme que celular e central
+  estão na mesma rede Wi-Fi (ou no Acesso Pessoal do celular). No iPhone,
+  o iOS pode desligar o Acesso Pessoal automaticamente por inatividade.
 - **Botão do dock não abre**: pacote diferente na sua central; anote o nome
   na gaveta de apps pra ajustar o atalho.
 - **Layout apertado/cortado**: foto da tela + Android/resolução em
@@ -119,9 +145,21 @@ central real** — validar visual/escala, dock (Zlink/Rádio) e ELM327.
 
 ## Código e build
 
-Java puro, sem dependências (só framework Android), um arquivo:
-`app/src/main/java/br/gabriel/p208launcher/MainActivity.java`.
+Java puro, sem dependências externas (só framework Android), em
+`app/src/main/java/br/gabriel/p208launcher/`:
+
+- `MainActivity.java`: UI programática (escala `1280×720`), OBD2, clima,
+  brilho, gaveta, configurações e tela do controle remoto.
+- `MediaListenerService.java`: leitura das sessões de mídia do sistema.
+- `ObdTransport.java`: transporte ELM327 (Bluetooth SPP, BLE GATT e Wi-Fi TCP).
+- `TripStore.java` e `MaintenanceStore.java`: persistência de viagens,
+  comparador de combustível e lembretes de manutenção.
+- `RemoteServer.java`, `QrCodeEncoder.java` e `assets/remote.html`:
+  servidor HTTP + SSE local, encoder QR leve e interface web mobile.
+
 Contexto pra quem for mexer (Muse, Antigravity): `AGENTS.md`.
+Documentação técnica completa (todos os arquivos Java, protocolos,
+permissões e threads): `docs/architecture.md`.
 
 - Windows/Android Studio: abrir a pasta e rodar, ou
   `gradlew.bat assembleDebug` (AGP 8.5.2, Gradle 8.7, JDK 17).

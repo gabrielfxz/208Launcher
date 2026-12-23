@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#031427">
+<title>208 Launcher — Controle Remoto</title>
+<style>
+  :root {
+    --bg: #031427;
+    --surface: #0b1c30;
+    --surface-2: #122842;
+    --text: #d3e4fe;
+    --muted: #93a7c2;
+    --border: rgba(211, 228, 254, 0.14);
+    --accent: #a78bfa;
+    --accent-soft: rgba(167, 139, 250, 0.18);
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --err: #f87171;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100%;
+    overscroll-behavior: none;
+  }
+  .wrap {
+    max-width: 460px;
+    margin: 0 auto;
+    padding: 16px 16px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 2px;
+  }
+  .brand {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .eyebrow {
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .title {
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 12px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--warn);
+  }
+  .dot.ok { background: var(--ok); }
+  .dot.err { background: var(--err); }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    padding: 16px;
+  }
+  .card-label {
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 700;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .now-playing {
+    margin-bottom: 14px;
+  }
+  .track-title {
+    font-size: 19px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .track-sub {
+    font-size: 14px;
+    color: var(--muted);
+    margin-top: 3px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .media-row {
+    display: grid;
+    grid-template-columns: 1fr 1.35fr 1fr;
+    gap: 10px;
+  }
+  button {
+    font: inherit;
+    color: var(--text);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    min-height: 58px;
+    padding: 12px 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+  }
+  button:active { transform: scale(0.96); }
+  button.primary {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--text);
+  }
+  button.active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+  button svg {
+    width: 22px;
+    height: 22px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex-shrink: 0;
+  }
+  .vol-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .vol-num {
+    font-size: 26px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .vol-max {
+    font-size: 14px;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  input[type="range"] {
+    width: 100%;
+    height: 36px;
+    margin: 4px 0 12px;
+    accent-color: var(--accent);
+    background: transparent;
+  }
+  .vol-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 10px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .lock-screen {
+    margin-top: 32px;
+    text-align: center;
+    padding: 28px 20px;
+  }
+  .lock-screen h2 {
+    margin: 0 0 10px;
+    font-size: 20px;
+  }
+  .lock-screen p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .footer {
+    text-align: center;
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 2px;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="brand">
+      <span class="eyebrow">208 Launcher</span>
+      <span class="title">Controle Remoto</span>
+    </div>
+    <div class="status-pill">
+      <span id="statusDot" class="dot"></span>
+      <span id="statusText">Conectando…</span>
+    </div>
+  </div>
+
+  <div id="lockCard" class="card lock-screen hidden">
+    <h2 id="lockTitle">Pareamento necessário</h2>
+    <p id="lockMsg">Escaneie o QR code na tela da central multimídia para abrir o controle.</p>
+  </div>
+
+  <div id="controls" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
+    <div class="card">
+      <div class="card-label">
+        <span>Mídia</span>
+        <span id="mediaApp"></span>
+      </div>
+      <div class="now-playing">
+        <div id="trackTitle" class="track-title">Nada tocando</div>
+        <div id="trackArtist" class="track-sub">Use os controles abaixo</div>
+      </div>
+      <div class="media-row">
+        <button id="btnPrev" aria-label="Anterior">
+          <svg viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20" fill="currentColor" stroke="none"/><line x1="5" y1="5" x2="5" y2="19"/></svg>
+        </button>
+        <button id="btnPlay" class="primary" aria-label="Tocar ou pausar">
+          <svg id="playIcon" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>
+          <span id="playLabel">Play</span>
+        </button>
+        <button id="btnNext" aria-label="Próxima">
+          <svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="vol-head">
+        <span class="card-label" style="margin:0;">Volume</span>
+        <div><span id="volVal" class="vol-num">--</span><span id="volMax" class="vol-max"></span></div>
+      </div>
+      <input id="volSlider" type="range" min="0" max="15" value="0" aria-label="Volume">
+      <div class="vol-row">
+        <button id="btnVolDown" aria-label="Diminuir volume">−</button>
+        <button id="btnMute" aria-label="Mudo">Mudo</button>
+        <button id="btnVolUp" aria-label="Aumentar volume">+</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label"><span>Telas da central</span></div>
+      <div class="grid-2">
+        <button data-screen="home">Home</button>
+        <button data-screen="obd">OBD2</button>
+        <button data-screen="apps">Apps</button>
+        <button data-screen="settings">Configurações</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label"><span>Tema e brilho</span></div>
+      <div class="grid-2">
+        <button data-theme="light">Claro</button>
+        <button data-theme="dark">Escuro</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="footer" class="footer"></div>
+</div>
+
+<script>
+(function () {
+  var TOKEN_KEY = 'p208_remote_token';
+  var params = new URLSearchParams(window.location.search);
+  var urlToken = params.get('t');
+  if (urlToken) {
+    sessionStorage.setItem(TOKEN_KEY, urlToken);
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState({}, '', '/');
+    }
+  }
+  var token = sessionStorage.getItem(TOKEN_KEY) || '';
+
+  var statusDot = document.getElementById('statusDot');
+  var statusText = document.getElementById('statusText');
+  var lockCard = document.getElementById('lockCard');
+  var lockTitle = document.getElementById('lockTitle');
+  var lockMsg = document.getElementById('lockMsg');
+  var controls = document.getElementById('controls');
+  var mediaApp = document.getElementById('mediaApp');
+  var trackTitle = document.getElementById('trackTitle');
+  var trackArtist = document.getElementById('trackArtist');
+  var playIcon = document.getElementById('playIcon');
+  var playLabel = document.getElementById('playLabel');
+  var volVal = document.getElementById('volVal');
+  var volMax = document.getElementById('volMax');
+  var volSlider = document.getElementById('volSlider');
+  var btnMute = document.getElementById('btnMute');
+  var footer = document.getElementById('footer');
+
+  var evtSource = null;
+  var volTimer = null;
+  var draggingSlider = false;
+
+  function setStatus(kind, text) {
+    statusDot.className = 'dot' + (kind ? ' ' + kind : '');
+    statusText.textContent = text;
+  }
+
+  function showLock(title, msg) {
+    if (evtSource) { evtSource.close(); evtSource = null; }
+    controls.classList.add('hidden');
+    lockCard.classList.remove('hidden');
+    lockTitle.textContent = title;
+    lockMsg.textContent = msg;
+    setStatus('err', 'Desconectado');
+  }
+
+  function applyState(s) {
+    if (!s || typeof s !== 'object') return;
+    lockCard.classList.add('hidden');
+    controls.classList.remove('hidden');
+
+    if (s.accent) {
+      document.documentElement.style.setProperty('--accent', s.accent);
+    }
+
+    var m = s.media || {};
+    mediaApp.textContent = m.app || '';
+    trackTitle.textContent = m.title || 'Nada tocando';
+    trackArtist.textContent = m.artist || (m.title ? '' : 'Use os controles abaixo');
+    if (m.playing) {
+      playIcon.innerHTML = '<rect x="6" y="4" width="4" height="16" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" fill="currentColor" stroke="none"/>';
+      playLabel.textContent = 'Pausar';
+    } else {
+      playIcon.innerHTML = '<polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/>';
+      playLabel.textContent = 'Play';
+    }
+
+    var maxV = typeof s.maxVolume === 'number' && s.maxVolume > 0 ? s.maxVolume : 15;
+    var curV = typeof s.volume === 'number' ? s.volume : 0;
+    volSlider.max = String(maxV);
+    if (!draggingSlider) volSlider.value = String(curV);
+    volVal.textContent = s.muted ? 'Mudo' : String(curV);
+    volMax.textContent = s.muted ? '' : ' / ' + maxV;
+    btnMute.classList.toggle('active', !!s.muted);
+    btnMute.textContent = s.muted ? 'Ativar som' : 'Mudo';
+
+    var screenBtns = document.querySelectorAll('[data-screen]');
+    for (var i = 0; i < screenBtns.length; i++) {
+      screenBtns[i].classList.toggle('active', screenBtns[i].getAttribute('data-screen') === s.screen);
+    }
+    var themeBtns = document.querySelectorAll('[data-theme]');
+    for (var j = 0; j < themeBtns.length; j++) {
+      themeBtns[j].classList.toggle('active', themeBtns[j].getAttribute('data-theme') === s.theme);
+    }
+    if (s.version) {
+      footer.textContent = '208 Launcher v' + s.version;
+    }
+  }
+
+  function sendCmd(cmd, value) {
+    if (!token) return;
+    var body = { cmd: cmd };
+    if (value !== undefined) body.value = value;
+    fetch('/api/command', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Remote-Token': token
+      },
+      body: JSON.stringify(body)
+    }).then(function (res) {
+      if (res.status === 401) {
+        sessionStorage.removeItem(TOKEN_KEY);
+        showLock('Sessão encerrada', 'Um novo QR code foi gerado na central. Escaneie novamente para reconectar.');
+        return null;
+      }
+      if (!res.ok) return null;
+      return res.json();
+    }).then(function (data) {
+      if (data) applyState(data);
+    }).catch(function () {
+      setStatus('', 'Reconectando…');
+    });
+  }
+
+  function checkAuthAndConnect() {
+    if (!token) {
+      showLock('Pareamento necessário', 'Escaneie o QR code na tela da central multimídia para abrir o controle.');
+      return;
+    }
+    fetch('/api/state', {
+      headers: { 'X-Remote-Token': token }
+    }).then(function (res) {
+      if (res.status === 401) {
+        sessionStorage.removeItem(TOKEN_KEY);
+        showLock('Sessão encerrada', 'Token inválido ou expirado. Escaneie o QR code atual na central.');
+        return null;
+      }
+      if (!res.ok) throw new Error('http_' + res.status);
+      return res.json();
+    }).then(function (data) {
+      if (!data) return;
+      applyState(data);
+      openEvents();
+    }).catch(function () {
+      setStatus('', 'Reconectando…');
+      setTimeout(checkAuthAndConnect, 2500);
+    });
+  }
+
+  function openEvents() {
+    if (evtSource) evtSource.close();
+    evtSource = new EventSource('/api/events?t=' + encodeURIComponent(token));
+    evtSource.onopen = function () {
+      setStatus('ok', 'Conectado');
+    };
+    evtSource.addEventListener('state', function (e) {
+      setStatus('ok', 'Conectado');
+      try { applyState(JSON.parse(e.data)); } catch (err) { }
+    });
+    evtSource.onerror = function () {
+      setStatus('', 'Reconectando…');
+      fetch('/api/state', { headers: { 'X-Remote-Token': token } })
+        .then(function (r) {
+          if (r.status === 401) {
+            sessionStorage.removeItem(TOKEN_KEY);
+            showLock('Sessão encerrada', 'Um novo QR code foi gerado na central. Escaneie novamente.');
+          }
+        }).catch(function () { });
+    };
+  }
+
+  document.getElementById('btnPrev').addEventListener('click', function () { sendCmd('media.previous'); });
+  document.getElementById('btnPlay').addEventListener('click', function () { sendCmd('media.playPause'); });
+  document.getElementById('btnNext').addEventListener('click', function () { sendCmd('media.next'); });
+  document.getElementById('btnVolDown').addEventListener('click', function () { sendCmd('volume.step', -1); });
+  document.getElementById('btnVolUp').addEventListener('click', function () { sendCmd('volume.step', 1); });
+  btnMute.addEventListener('click', function () { sendCmd('volume.mute'); });
+
+  volSlider.addEventListener('pointerdown', function () { draggingSlider = true; });
+  volSlider.addEventListener('pointerup', function () { draggingSlider = false; });
+  volSlider.addEventListener('change', function () {
+    draggingSlider = false;
+    clearTimeout(volTimer);
+    sendCmd('volume.set', parseInt(volSlider.value, 10));
+  });
+  volSlider.addEventListener('input', function () {
+    volVal.textContent = volSlider.value;
+    clearTimeout(volTimer);
+    volTimer = setTimeout(function () {
+      sendCmd('volume.set', parseInt(volSlider.value, 10));
+    }, 150);
+  });
+
+  var screenButtons = document.querySelectorAll('[data-screen]');
+  for (var i = 0; i < screenButtons.length; i++) {
+    (function (btn) {
+      btn.addEventListener('click', function () {
+        sendCmd('screen.show', btn.getAttribute('data-screen'));
+      });
+    })(screenButtons[i]);
+  }
+
+  var themeButtons = document.querySelectorAll('[data-theme]');
+  for (var j = 0; j < themeButtons.length; j++) {
+    (function (btn) {
+      btn.addEventListener('click', function () {
+        sendCmd('theme.set', btn.getAttribute('data-theme'));
+      });
+    })(themeButtons[j]);
+  }
+
+  checkAuthAndConnect();
+})();
+</script>
+</body>
+</html>
